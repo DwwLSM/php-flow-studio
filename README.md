@@ -1,6 +1,6 @@
 # PHP Flow Studio
 
-**Live demo:** https://dwwlsm.github.io/php-flow-studio/ (GitHub Pages)  ·  Source: https://github.com/DwwLSM/php-flow-studio
+**Live demo:** https://dwwlsm.github.io/php-flow-studio/ (GitHub Pages)  ·  mirror: https://fo3tfa419mrtw.space.mcode.cn (static deploy)  ·  source: https://github.com/DwwLSM/php-flow-studio
 
 PHP Flow Studio is a beginner-friendly, zero-backend visual sandbox for PHP + MySQLi. You write PHP on the left; on the right, a draggable "visual stage" spawns actors for everything your code touches — Browser, PHP Server, Validation Gate, Sanitizer Halo, Session Vault, SQL Blueprint, MySQL Database and HTTP Response — and animates every step of the request from top to bottom.
 
