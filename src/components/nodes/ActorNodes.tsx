@@ -1,0 +1,484 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react';
+import type {
+  BrowserData,
+  FilterData,
+  GateData,
+  MysqlData,
+  NodeId,
+  ResponseData,
+  ServerData,
+  SessionData,
+  SqlData,
+} from '../../engine/types';
+import {
+  IconBrowser,
+  IconCheck,
+  IconDatabase,
+  IconFilter,
+  IconGate,
+  IconLock,
+  IconResponse,
+  IconServer,
+  IconSql,
+  IconX,
+} from '../Icons';
+
+interface NodeFlags {
+  __active?: boolean;
+  __spot?: boolean;
+  __run?: boolean;
+  __line?: number | null;
+}
+
+function clip(s: string, n: number): string {
+  if (s.length <= n) return s;
+  return s.slice(0, Math.max(0, n - 1)) + '…';
+}
+
+function quote(s: string | null | undefined): string {
+  return '"' + (s == null ? '' : s) + '"';
+}
+
+interface ShellProps {
+  type: NodeId;
+  kicker: string;
+  title: string;
+  icon: ReactNode;
+  chip?: ReactNode;
+  selected?: boolean;
+  active?: boolean;
+  spot?: boolean;
+  children: ReactNode;
+  handles?: ReactNode;
+}
+
+function ActorShell({ type, kicker, title, icon, chip, selected, active, spot, children, handles }: ShellProps) {
+  const cls = ['actor', 'actor--' + type];
+  if (selected) cls.push('is-selected');
+  if (active) cls.push('is-active');
+  if (spot) cls.push('is-spot');
+  return (
+    <div className={cls.join(' ')}>
+      {handles}
+      <div className="actor-head">
+        <span className="actor-icon">{icon}</span>
+        <div className="actor-titles">
+          <span className="actor-kicker">{kicker}</span>
+          <span className="actor-title">{title}</span>
+        </div>
+        {chip ? <span className="actor-chip">{chip}</span> : null}
+      </div>
+      <div className="actor-body">{children}</div>
+    </div>
+  );
+}
+
+function BrowserNode({ data, selected }: NodeProps) {
+  const d = data as unknown as BrowserData & NodeFlags;
+  const methodClass = d.method === 'POST' ? 'chip chip--violet' : 'chip chip--sky';
+  return (
+    <ActorShell
+      type="browser"
+      kicker="CLIENT"
+      title="Browser"
+      icon={<IconBrowser size={16} />}
+      chip={<span className={methodClass}>{d.method}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+      handles={<Handle type="source" position={Position.Right} id="out" className="actor-handle" />}
+    >
+      <div className="urlbar" title={d.url}>
+        <span className="urlbar-lock">
+          <IconLock size={10} />
+        </span>
+        <span className="urlbar-text">{d.url}</span>
+      </div>
+
+      {d.post.length > 0 ? (
+        <div className="actor-section">
+          <div className="section-label">
+            <span>FORM BODY</span>
+            <span className="section-count">{d.post.length}</span>
+          </div>
+          <div className="kv-list">
+            {d.post.map((p, i) => (
+              <div className="kv" key={p.key + '-' + i}>
+                <span className="kv-key">{p.key}</span>
+                <span className="kv-val" title={p.value}>
+                  {clip(JSON.stringify(p.value), 18)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="actor-section">
+        <div className="section-label">
+          <span>COOKIE JAR</span>
+          <span className="section-count">{d.cookies.length}</span>
+        </div>
+        {d.cookies.length === 0 ? (
+          <div className="empty-line">empty — no cookies stored yet</div>
+        ) : (
+          <div className="cookie-list">
+            {d.cookies.map((c) => (
+              <div className={'cookie' + (c.pending ? ' is-pending' : '')} key={c.name} title={c.name + ' = ' + c.value}>
+                <span className="cookie-name">{c.name}</span>
+                <span className="cookie-val">{clip(c.value, 9)}</span>
+                <span className="cookie-ttl">{c.pending ? 'pending' : c.ttl}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </ActorShell>
+  );
+}
+
+function ServerNode({ data, selected }: NodeProps) {
+  const d = data as unknown as ServerData & NodeFlags;
+  const status = d.status === 'idle' && d.__run ? 'running' : d.status;
+  const lineNo = d.__run && d.__line != null ? d.__line : d.line;
+  const tone = status === 'done' ? 'emerald' : status === 'halted' || status === 'error' ? 'rose' : status === 'running' ? 'violet' : 'slate';
+  return (
+    <ActorShell
+      type="server"
+      kicker="RUNTIME"
+      title="PHP Server"
+      icon={<IconServer size={16} />}
+      chip={<span className={'chip chip--' + tone}>{status}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+      handles={
+        <>
+          <Handle type="target" position={Position.Left} id="in-left" className="actor-handle" />
+          <Handle type="target" position={Position.Top} id="in-top" className="actor-handle" />
+          <Handle type="source" position={Position.Right} id="out-right" className="actor-handle" />
+          <Handle type="source" position={Position.Bottom} id="out-bottom" className="actor-handle" />
+        </>
+      }
+    >
+      <div className="server-file">
+        <span className="file-glyph">php</span>
+        <span className="server-file-name">index.php</span>
+        {lineNo != null ? <span className="server-line">line {lineNo}</span> : null}
+      </div>
+      <div className="server-meta">
+        <span className="meta-pill">
+          <span className="meta-k">METHOD</span>
+          <span className="meta-v">{d.method}</span>
+        </span>
+        <span className="meta-pill">
+          <span className="meta-k">OUTPUT</span>
+          <span className="meta-v">{d.headersSent ? 'sent' : 'pending'}</span>
+        </span>
+      </div>
+    </ActorShell>
+  );
+}
+
+function GateNode({ data, selected }: NodeProps) {
+  const d = data as unknown as GateData & NodeFlags;
+  const checks = d.checks || [];
+  const label = d.status === 'pass' ? '✓ passed' : d.status === 'blocked' ? '✗ blocked' : 'waiting';
+  const tone = d.status === 'pass' ? 'emerald' : d.status === 'blocked' ? 'rose' : 'slate';
+  return (
+    <ActorShell
+      type="gate"
+      kicker="VALIDATION"
+      title="Gate"
+      icon={<IconGate size={16} />}
+      chip={<span className={'chip chip--' + tone}>{label}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+      handles={<Handle type="source" position={Position.Bottom} id="out" className="actor-handle" />}
+    >
+      {checks.length === 0 ? (
+        <div className="empty-line">waiting for a guard check</div>
+      ) : (
+        <div className="gate-checks">
+          {checks.map((c, i) => (
+            <div className={'gate-check is-' + c.status} key={i}>
+              <span className="gate-mark">
+                {c.status === 'pass' ? <IconCheck size={11} /> : c.status === 'blocked' ? <IconX size={11} /> : <span className="gate-idle-dot" />}
+              </span>
+              <span className="gate-condition" title={c.condition}>
+                {c.condition}
+              </span>
+              <span className="gate-line">L{c.line}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </ActorShell>
+  );
+}
+
+function FilterNode({ data, selected }: NodeProps) {
+  const d = data as unknown as FilterData & NodeFlags;
+  const stages = d.stages || [];
+  return (
+    <ActorShell
+      type="filter"
+      kicker="SANITIZE"
+      title="Sanitizer Halo"
+      icon={<IconFilter size={16} />}
+      chip={<span className={'chip chip--' + (d.status === 'applied' ? 'cyan' : 'slate')}>{d.status === 'applied' ? 'applied' : 'standby'}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+    >
+      {stages.length === 0 ? (
+        <div className="empty-line">no filters yet</div>
+      ) : (
+        <div className="filter-stages">
+          {stages.map((st, i) => (
+            <div className={'filter-stage' + (st.pending ? ' is-pending' : '')} key={i}>
+              <div className="filter-head">
+                <code className="fn">{st.fn}()</code>
+                {st.pending ? (
+                  <span className="filter-wait">awaiting run</span>
+                ) : (
+                  <span className="filter-removed">{st.removed}</span>
+                )}
+              </div>
+              {st.pending ? (
+                <div className="filter-arg">{st.arg || '…'}</div>
+              ) : (
+                <div className="filter-flow">
+                  <span className={'filter-raw' + (st.removed && st.removed !== 'no change' ? ' is-struck' : '')} title={st.raw || ''}>{quote(st.raw)}</span>
+                  <span className="filter-arrow">→</span>
+                  <span className="filter-out" title={st.out || ''}>{quote(st.out)}</span>
+                </div>
+              )}
+              <div className="stage-line">line {st.line}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </ActorShell>
+  );
+}
+
+function SessionNode({ data, selected }: NodeProps) {
+  const d = data as unknown as SessionData & NodeFlags;
+  const active = d.status === 'active';
+  return (
+    <ActorShell
+      type="session"
+      kicker="SERVER-SIDE"
+      title="Session Vault"
+      icon={<IconLock size={16} />}
+      chip={<span className={'chip chip--' + (active ? 'emerald' : 'slate')}>{active ? 'active' : 'standby'}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+    >
+      <div className="vault-id">
+        <span className="vault-id-label">PHPSESSID</span>
+        <span className="vault-id-value" title={d.id || 'No session yet'}>
+          {d.id ? clip(d.id, 18) : 'not started'}
+        </span>
+      </div>
+      {d.slots.length === 0 ? (
+        <div className="empty-line">no keys stored yet</div>
+      ) : (
+        <div className="slot-list">
+          {d.slots.map((s) => (
+            <div className="vault-slot" key={s.key}>
+              <span className="slot-key">{s.key}</span>
+              <span className="slot-sep">=</span>
+              <span className="slot-value" title={s.value}>{clip(s.value, 18)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </ActorShell>
+  );
+}
+
+function SqlNode({ data, selected }: NodeProps) {
+  const d = data as unknown as SqlData & NodeFlags;
+  const slots = d.slots || [];
+  const statusLabel: Record<string, string> = {
+    idle: 'standby',
+    prepared: 'prepared',
+    bound: 'bound',
+    executed: 'executed',
+    closed: 'closed',
+  };
+  const tone = d.status === 'executed' ? 'rose' : d.status === 'bound' || d.status === 'prepared' ? 'rose' : d.status === 'closed' ? 'slate' : 'slate';
+  return (
+    <ActorShell
+      type="sql"
+      kicker="BLUEPRINT"
+      title="SQL Blueprint"
+      icon={<IconSql size={16} />}
+      chip={<span className={'chip chip--' + tone}>{statusLabel[d.status] || d.status}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+      handles={
+        <>
+          <Handle type="target" position={Position.Top} id="in" className="actor-handle" />
+          <Handle type="source" position={Position.Right} id="out" className="actor-handle" />
+        </>
+      }
+    >
+      <div className={'sql-box' + (d.status === 'idle' ? '' : ' is-shielded')}>
+        <div className="sql-shield">
+          <IconSql size={13} />
+          <span>{d.status === 'idle' ? 'shield standby' : 'SQLi shield on'}</span>
+        </div>
+        <div className="sql-text">{d.sql || '—'}</div>
+      </div>
+      <div className="sql-slots">
+        {slots.length === 0 ? (
+          <span className="empty-line">no ? placeholders</span>
+        ) : (
+          slots.map((s, i) => (
+            <div className={'sql-slot' + (s.filled ? ' is-filled' : '')} key={i} title={s.value || 'empty slot'}>
+              <span className="sql-slot-type">{s.filled ? s.type : '?'}</span>
+              <span className="sql-slot-val">{s.filled ? quote(s.value) : '?'}</span>
+            </div>
+          ))
+        )}
+      </div>
+    </ActorShell>
+  );
+}
+
+function MysqlNode({ data, selected }: NodeProps) {
+  const d = data as unknown as MysqlData & NodeFlags;
+  const rows = d.rows || [];
+  const columns = d.columns && d.columns.length > 0 ? d.columns : ['id', 'name', 'email'];
+  const [fresh, setFresh] = useState<string | null>(null);
+  const prevCount = useRef(rows.length);
+
+  useEffect(() => {
+    const was = prevCount.current;
+    prevCount.current = rows.length;
+    if (rows.length > was && rows.length > 0) {
+      const last = rows[rows.length - 1];
+      setFresh(last && last.id != null ? String(last.id) : null);
+      const timer = window.setTimeout(() => setFresh(null), 1500);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [rows.length, rows]);
+
+  const tone = d.status === 'connected' ? 'amber' : d.status === 'failed' ? 'rose' : 'slate';
+  const label = d.status === 'connected' ? 'connected' : d.status === 'failed' ? 'failed' : d.status === 'closed' ? 'closed' : 'standby';
+  const gridCols = columns.map((c) => (c === 'id' ? '26px' : 'minmax(0, 1fr)')).join(' ');
+
+  return (
+    <ActorShell
+      type="mysql"
+      kicker="DATABASE"
+      title="MySQL"
+      icon={<IconDatabase size={16} />}
+      chip={<span className={'chip chip--' + tone}>{label}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+      handles={<Handle type="target" position={Position.Left} id="in" className="actor-handle" />}
+    >
+      <div className="db-name">
+        <span className="db-dot" />
+        <span className="db-name-text">{d.database || 'demo_app'}</span>
+        <span className="db-table-name">{d.table || 'users'}</span>
+      </div>
+
+      {d.status === 'failed' ? (
+        <div className="db-error">
+          <span className="db-error-head">
+            <IconX size={11} /> connection refused
+          </span>
+          <span className="db-error-body">{d.error || 'Access denied'}</span>
+        </div>
+      ) : (
+        <div className="db-table">
+          <div className="db-row db-row--head" style={{ gridTemplateColumns: gridCols }}>
+            {columns.map((c) => (
+              <span className="db-cell" key={c}>
+                {c}
+              </span>
+            ))}
+          </div>
+          {rows.length === 0 ? (
+            <div className="empty-line db-empty">no rows yet — execute() will add one</div>
+          ) : (
+            rows.map((r, i) => (
+              <div
+                className={'db-row' + (String(r.id) === fresh ? ' is-new' : '')}
+                key={r.id != null ? String(r.id) : i}
+                style={{ gridTemplateColumns: gridCols }}
+              >
+                {columns.map((c) => (
+                  <span className="db-cell" key={c} title={r[c] || ''}>
+                    {r[c] == null ? '' : r[c]}
+                  </span>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </ActorShell>
+  );
+}
+
+function ResponseNode({ data, selected }: NodeProps) {
+  const d = data as unknown as ResponseData & NodeFlags;
+  const lines = d.lines || [];
+  const chipTone = d.halted ? 'rose' : lines.length > 0 ? 'lime' : 'slate';
+  const chipText = d.halted ? 'halted' : lines.length > 0 ? d.status + ' OK' : 'standby';
+  return (
+    <ActorShell
+      type="response"
+      kicker="BROWSER OUTPUT"
+      title="HTTP Response"
+      icon={<IconResponse size={16} />}
+      chip={<span className={'chip chip--' + chipTone}>{chipText}</span>}
+      selected={selected}
+      active={d.__active}
+      spot={d.__spot}
+      handles={<Handle type="target" position={Position.Left} id="in" className="actor-handle" />}
+    >
+      <div className={'response-window' + (d.halted ? ' is-halted' : '')}>
+        <div className="resp-dots">
+          <span />
+          <span />
+          <span />
+        </div>
+        {lines.length === 0 ? (
+          <div className="empty-line">waiting for echo…</div>
+        ) : (
+          <div className="resp-lines">
+            {lines.map((line, i) => (
+              <div className="resp-line" key={i}>
+                {line}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </ActorShell>
+  );
+}
+
+export const nodeTypes: NodeTypes = {
+  browser: BrowserNode,
+  server: ServerNode,
+  gate: GateNode,
+  filter: FilterNode,
+  session: SessionNode,
+  sql: SqlNode,
+  mysql: MysqlNode,
+  response: ResponseNode,
+};

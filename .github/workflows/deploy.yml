@@ -1,0 +1,74 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Cache wasi-sdk 35
+        id: cache-wasi
+        uses: actions/cache@v4
+        with:
+          path: .wasi-sdk
+          key: wasi-sdk-35-x86_64
+
+      - name: Install wasi-sdk 35
+        if: steps.cache-wasi.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 3 -o wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          mkdir -p .wasi-sdk
+          tar -xzf wasi-sdk.tar.gz -C .wasi-sdk --strip-components=1
+          rm wasi-sdk.tar.gz
+
+      - name: Compile C++20 engine to WebAssembly
+        run: WASI_SDK_PATH="$PWD/.wasi-sdk" npm run build:wasm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests (engine)
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
