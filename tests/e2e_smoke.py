@@ -7,6 +7,7 @@ Optional:
     CHROMIUM_PATH=/usr/local/bin/chromium
 """
 import os
+import re
 import sys
 import time
 
@@ -96,6 +97,29 @@ def toggle_flag(page, flag):
 def pick_lang(page, lang):
     page.locator('.lang-switch button[data-lang="' + lang + '"]').click()
     page.wait_for_timeout(260)
+
+
+def hover_center(page, selector, wait=640):
+    box = page.locator(selector).first.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_timeout(wait)
+
+
+def park_pointer(page):
+    page.mouse.move(730, 28)  # empty stretch of the top bar: never a glossary trigger
+    page.wait_for_timeout(160)
+
+
+def card_title(page):
+    return page.locator(".glossary-title").inner_text()
+
+
+def card_rect(page):
+    return page.evaluate(
+        """() => { const c = document.querySelector('.glossary-card'); if (!c) return null;
+             const r = c.getBoundingClientRect();
+             return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, vw: innerWidth, vh: innerHeight }; }"""
+    )
 
 
 def geom(page):
@@ -421,6 +445,233 @@ with sync_playwright() as p:
     toggle.check(force=True)
     page.wait_for_timeout(500)
     check("K3 live on restores preview", len(node_ids(page)) == 5, node_ids(page))
+
+    # ---------- N. hover glossary popovers ----------
+    click_preset(page, "full-flow")
+    pick_lang(page, "en")
+    page.wait_for_timeout(420)
+    page.evaluate(
+        """() => {
+          window.__gt = { over: 0, open: 0, maxCards: 0 };
+          document.addEventListener('pointerover', (e) => {
+            const t = e.target instanceof Element ? e.target.closest('[data-gloss]') : null;
+            if (t) window.__gt.over = performance.now();
+          }, true);
+          const mo = new MutationObserver(() => {
+            const n = document.querySelectorAll('.glossary-card').length;
+            if (n > window.__gt.maxCards) window.__gt.maxCards = n;
+            if (n > 0 && !window.__gt.open) window.__gt.open = performance.now();
+          });
+          mo.observe(document.body, { childList: true, subtree: true });
+        }"""
+    )
+    page.evaluate("() => { window.__gt.over = 0; window.__gt.open = 0; }")
+    box = page.locator('.react-flow__node[data-id="browser"] .actor-title').bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_timeout(240)
+    check("N1 popover waits for the dwell delay", page.locator(".glossary-card").count() == 0, page.locator(".glossary-card").count())
+    page.wait_for_selector(".glossary-card", timeout=2500)
+    page.wait_for_timeout(120)
+    dwell = page.evaluate("() => Math.round(window.__gt.open - window.__gt.over)")
+    check("N2 dwell delay is ~400 ms (350-450)", 340 <= dwell <= 480, dwell)
+    check("N3 Browser title pairs name + English term", card_title(page) == "Browser · Client", card_title(page))
+    body = page.locator(".glossary-body").inner_text()
+    check("N4 Browser definition", "HTTP requests" in body and "credentials" in body, body[:90])
+    contrast = page.locator(".glossary-contrast").inner_text()
+    check("N5 Browser key distinction", "server checks" in contrast, contrast)
+    info = page.evaluate(
+        """() => {
+          const c = document.querySelector('.glossary-card');
+          const r = c.getBoundingClientRect();
+          const t = document.querySelector('.react-flow__node[data-id="browser"] .actor-title');
+          const tb = t.getBoundingClientRect();
+          return { parent: c.parentElement === document.body, position: getComputedStyle(c).position, pe: getComputedStyle(c).pointerEvents,
+                   role: c.getAttribute('role'), top: r.top, bottom: r.bottom, left: r.left, right: r.right, vw: innerWidth, vh: innerHeight,
+                   triggerBottom: tb.bottom, described: t.getAttribute('aria-describedby'), cardId: c.id };
+        }"""
+    )
+    check("N6 single fixed portal on body with pointer-events none", info["parent"] and info["position"] == "fixed" and info["pe"] == "none", info)
+    check("N7 portal opens below the trigger inside the viewport", info["top"] >= info["triggerBottom"] and info["left"] >= 7.5 and info["right"] <= info["vw"] - 7.5 and info["bottom"] <= info["vh"] - 7.5, info)
+    check("N8 tooltip role + aria-describedby wired to the trigger", info["role"] == "tooltip" and info["described"] == info["cardId"] == "glossary-card", info)
+    shot(page, "12-gloss-en")
+    hover_center(page, '.react-flow__node[data-id="server"] .actor-title', 700)
+    check("N9 moving to another trigger swaps the single card", page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "server" and card_title(page) == "PHP server · Server-side script", card_title(page))
+    park_pointer(page)
+    check("N10 pointer leave closes the popover", page.locator(".glossary-card").count() == 0)
+    for sid in ["gate", "filter", "session"]:
+        sb = page.locator('.react-flow__node[data-id="' + sid + '"] .actor-title').bounding_box()
+        page.mouse.move(sb["x"] + sb["width"] / 2, sb["y"] + sb["height"] / 2)
+        page.wait_for_timeout(110)
+    park_pointer(page)
+    page.wait_for_timeout(520)
+    check("N11 fast sweep across nodes opens nothing", page.locator(".glossary-card").count() == 0)
+    hover_center(page, '.react-flow__node[data-id="gate"] .actor-title', 620)
+    gate_ok = page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "gate"
+    check("N12 Validation gate popover opens", gate_ok and card_title(page) == "Validation gate · empty() / die()", card_title(page) if gate_ok else "no card")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(120)
+    check("N13 Escape dismisses and removes aria-describedby", page.locator(".glossary-card").count() == 0 and page.locator('.react-flow__node[data-id="gate"] .actor-title').get_attribute("aria-describedby") is None)
+    triggers = [
+        ('.react-flow__node[data-id="browser"] .actor-title', "browser", "Browser · Client"),
+        ('.react-flow__node[data-id="browser"] .urlbar-text', "get", "URL query · $_GET"),
+        ('.react-flow__node[data-id="browser"] .section-label span[data-gloss="post"]', "post", "Form body · $_POST"),
+        ('.react-flow__node[data-id="browser"] .section-label span[data-gloss="cookie"]', "cookie", "Cookie jar · setcookie()"),
+        ('.react-flow__node[data-id="server"] .actor-title', "server", "PHP server · Server-side script"),
+        ('.react-flow__node[data-id="gate"] .actor-title', "gate", "Validation gate · empty() / die()"),
+        ('.react-flow__node[data-id="filter"] .actor-title', "filter", "Sanitizer · trim() / htmlspecialchars()"),
+        ('.react-flow__node[data-id="session"] .actor-title', "session", "Session"),
+        ('.react-flow__node[data-id="sql"] .actor-title', "sql", "SQL blueprint · Prepared statement"),
+        ('.react-flow__node[data-id="mysql"] .actor-title', "mysql", "MySQL database · Table / Field / Record"),
+        ('.react-flow__node[data-id="mysql"] .actor-chip .chip', "mysql-connect", "MySQLi connection · new mysqli"),
+        ('.react-flow__node[data-id="response"] .actor-title', "response", "HTTP response · echo / die"),
+    ]
+    for sel, gid, title in triggers:
+        hover_center(page, sel, 620)
+        has = page.locator(".glossary-card").count() == 1
+        got_id = page.locator(".glossary-card").get_attribute("data-gloss-card") if has else "none"
+        got_title = card_title(page) if has else "no card"
+        ok = has and got_id == gid and got_title == title
+        if ok:
+            ok = len(page.locator(".glossary-body").inner_text()) > 20 and len(page.locator(".glossary-contrast").inner_text()) > 8
+        check("N14 stage trigger · " + gid, ok, got_id + " / " + got_title)
+        park_pointer(page)
+    check("N15 only one popover ever mounted", page.evaluate("() => window.__gt.maxCards") == 1, page.evaluate("() => window.__gt.maxCards"))
+    open_drawer(page)
+    hover_center(page, '.input-group .inline-code[data-gloss="get"]', 620)
+    get_ok = page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "get"
+    check("N16 drawer $_GET chip explains URL query", get_ok and card_title(page) == "URL query · $_GET" and "?key=value" in page.locator(".glossary-body").inner_text(), card_title(page) if get_ok else "no card")
+    hover_center(page, '.input-group .inline-code[data-gloss="post"]', 620)
+    post_ok = page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "post"
+    check("N17 drawer $_POST chip explains form body", post_ok and card_title(page) == "Form body · $_POST" and "not encrypted" in page.locator(".glossary-contrast").inner_text(), card_title(page) if post_ok else "no card")
+    park_pointer(page)
+    close_drawer(page)
+    hover_center(page, '.react-flow__node[data-id="browser"] .actor-title', 620)
+    check("N18 popover open before drag", page.locator(".glossary-card").count() == 1)
+    mysql_node = page.locator('.react-flow__node[data-id="mysql"]')
+    before_tf = mysql_node.evaluate("el => el.style.transform")
+    mb = page.locator('.react-flow__node[data-id="mysql"] .actor-head').bounding_box()
+    mx, my = mb["x"] + mb["width"] / 2, mb["y"] + mb["height"] / 2
+    page.mouse.move(mx, my)
+    page.wait_for_timeout(50)
+    page.mouse.down()
+    page.wait_for_timeout(40)
+    check("N19 pointerdown dismisses the popover immediately", page.locator(".glossary-card").count() == 0)
+    page.mouse.move(mx - 84, my + 46, steps=9)
+    page.wait_for_timeout(150)
+    check("N20 no popover appears while dragging", page.locator(".glossary-card").count() == 0)
+    page.mouse.up()
+    page.wait_for_timeout(620)
+    after_tf = mysql_node.evaluate("el => el.style.transform")
+    check("N21 drag moves the node and the popover stays shut", before_tf != after_tf and page.locator(".glossary-card").count() == 0, before_tf + " -> " + after_tf)
+    page.locator('[data-act="layout"]').click()
+    page.wait_for_timeout(900)
+    park_pointer(page)
+    g_before = geom(page)
+    scroll_before = page.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
+    hover_center(page, '.react-flow__node[data-id="session"] .actor-title', 620)
+    check("N22 popover open for the shift probe", page.locator(".glossary-card").count() == 1)
+    g_open = geom(page)
+    scroll_open = page.evaluate("() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
+    shift = max_delta(g_before, g_open)
+    check("N23 zero layout shift while a popover is open", shift == 0 and scroll_before == scroll_open, [shift, scroll_before, scroll_open])
+    page.keyboard.press("Escape")
+    park_pointer(page)
+    page.locator(".react-flow__pane").click(position={"x": 500, "y": 560})
+    page.wait_for_timeout(150)
+    page.keyboard.press("Shift")  # keyboard modality so :focus-visible matches
+    page.evaluate("() => document.querySelector('.react-flow__node[data-id=\"sql\"] .actor-title').focus()")
+    page.wait_for_timeout(100)
+    check("N24 focus dwell is not instant (closed at 100 ms)", page.locator(".glossary-card").count() == 0)
+    page.wait_for_timeout(380)
+    check("N25 keyboard focus opens the popover", page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "sql", page.locator(".glossary-card").count())
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(120)
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    reset_playback(page)
+    page.wait_for_timeout(200)
+    for _ in range(5):
+        page.locator('[data-act="forward"]').click()
+        page.wait_for_timeout(40)
+    page.wait_for_timeout(180)
+    check("N26 playback parked at step 5", "Step 5 / 18" in step_text(page), step_text(page))
+    code_before = page.locator(".cm-content").inner_text()
+    bb = page.locator('.react-flow__node[data-id="browser"] .actor-head').bounding_box()
+    page.mouse.move(bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(bb["x"] + bb["width"] / 2 - 34, bb["y"] + bb["height"] / 2 + 22, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(220)
+    drag_tf = page.locator('.react-flow__node[data-id="browser"]').evaluate("el => el.style.transform")
+    hover_center(page, '.react-flow__node[data-id="session"] .actor-title', 620)
+    ses_ok = page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "session"
+    check("N27 EN session popover opens mid-run", ses_ok and card_title(page) == "Session" and "stateless" in page.locator(".glossary-body").inner_text(), card_title(page) if ses_ok else "no card")
+    page.evaluate("() => { window.__noReload = 1; document.querySelector('.lang-switch button[data-lang=\"zh-Hant\"]').click(); }")
+    page.wait_for_timeout(300)
+    hant_ok = page.locator(".glossary-card").count() == 1 and page.locator(".glossary-card").get_attribute("data-gloss-card") == "session"
+    hant_body = page.locator(".glossary-body").inner_text() if hant_ok else ""
+    hant_contrast = page.locator(".glossary-contrast").inner_text() if hant_ok else ""
+    check("N28 switching to 繁 updates the open popover in place", hant_ok and card_title(page) == "伺服器工作階段 · Session", card_title(page) if hant_ok else "no card")
+    check("N29 繁 copy uses natural HK terms", "無狀態協定" in hant_body and "工作階段" in hant_body and "伺服器" in hant_body and "工作階段資料留在伺服器" in hant_contrast and "憑證" in hant_contrast, hant_body[:80])
+    check("N30 繁 renders PHPSESSID as inline code", page.locator(".glossary-card .inline-code", has_text="PHPSESSID").count() == 1)
+    rect = card_rect(page)
+    check("N31 card stays clamped after the copy changes", rect is not None and rect["left"] >= 7.5 and rect["right"] <= rect["vw"] - 7.5 and rect["top"] >= 7.5 and rect["bottom"] <= rect["vh"] - 7.5, rect)
+    check(
+        "N32 no reload, code / cursor / dragged node preserved",
+        page.evaluate("() => window.__noReload") == 1
+        and page.locator(".cm-content").inner_text() == code_before
+        and "第 5 / 18 步" in step_text(page)
+        and page.locator('.react-flow__node[data-id="browser"]').evaluate("el => el.style.transform") == drag_tf
+        and page.evaluate("() => document.documentElement.lang") == "zh-Hant",
+        [page.evaluate("() => window.__noReload"), step_text(page), drag_tf],
+    )
+    shot(page, "13-gloss-zh-hant")
+    page.evaluate("() => document.querySelector('.lang-switch button[data-lang=\"zh-Hans\"]').click()")
+    page.wait_for_timeout(300)
+    hans_ok = page.locator(".glossary-card").count() == 1
+    hans_body = page.locator(".glossary-body").inner_text() if hans_ok else ""
+    check("N33 switching to 简 updates the same card", hans_ok and card_title(page) == "服务器会话 · Session" and "无状态协议" in hans_body and "会话编号" in hans_body, (card_title(page) if hans_ok else "no card") + " / " + hans_body[:40])
+    page.evaluate("() => document.querySelector('.lang-switch button[data-lang=\"en\"]').click()")
+    page.wait_for_timeout(300)
+    en_ok = page.locator(".glossary-card").count() == 1
+    check("N34 switching back to EN restores English copy", en_ok and card_title(page) == "Session" and "stateless" in page.locator(".glossary-body").inner_text(), card_title(page) if en_ok else "no card")
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(100)
+    body_text = page.evaluate("() => document.body.innerText")
+    check("N35 no exam / curriculum labels in the UI", re.search(r"\bDSE\b|Exam Focus|\bexam\b|考試|考试", body_text, re.I) is None)
+    reset_playback(page)
+    page.wait_for_timeout(300)
+    for sel, gid in [
+        ('.react-flow__node[data-id="mysql"] .actor-title', "mysql"),
+        ('.react-flow__node[data-id="sql"] .actor-title', "sql"),
+        ('.react-flow__node[data-id="response"] .actor-title', "response"),
+    ]:
+        hover_center(page, sel, 620)
+        rect = card_rect(page)
+        ok = rect is not None and rect["left"] >= 7.5 and rect["right"] <= rect["vw"] - 7.5 and rect["top"] >= 7.5 and rect["bottom"] <= rect["vh"] - 7.5
+        check("N36 viewport clamp near the right edge · " + gid, ok, rect)
+        park_pointer(page)
+    page.locator('[data-act="layout"]').click()
+    page.wait_for_timeout(900)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(700)
+    loc = page.locator('.react-flow__node[data-id="browser"] .actor-title')
+    loc.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    lb = loc.bounding_box()
+    page.mouse.move(lb["x"] + lb["width"] / 2, lb["y"] + lb["height"] / 2)
+    page.wait_for_timeout(700)
+    mrect = card_rect(page)
+    check(
+        "N37 mobile popover stays inside the 390 px viewport",
+        page.locator(".glossary-card").count() == 1 and mrect is not None and mrect["left"] >= 7.5 and mrect["right"] <= 390 - 7.5 and mrect["top"] >= 7.5 and mrect["bottom"] <= 844 - 7.5 and mrect["width"] <= 390 - 16,
+        mrect,
+    )
+    shot(page, "14-gloss-mobile")
+    page.keyboard.press("Escape")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(500)
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.wait_for_timeout(300)
 
     # ---------- L. responsive ----------
     page.set_viewport_size({"width": 1024, "height": 768})

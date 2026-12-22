@@ -1,24 +1,6 @@
 import { useAppStore } from '../state/store';
 import { KIND_LABEL, lineLabel, pick, tr } from '../i18n';
-
-const TICK = String.fromCharCode(96);
-
-function RichText({ text }: { text: string }) {
-  const parts = text.split(TICK);
-  return (
-    <>
-      {parts.map((part, i) =>
-        i % 2 === 1 ? (
-          <code className="inline-code" key={i}>
-            {part}
-          </code>
-        ) : (
-          <span key={i}>{part}</span>
-        ),
-      )}
-    </>
-  );
-}
+import RichText from './RichText';
 
 export default function ExplainerCard() {
   const cursor = useAppStore((s) => s.cursor);

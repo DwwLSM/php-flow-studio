@@ -1,5 +1,6 @@
 import { useAppStore } from '../state/store';
 import { tr } from '../i18n';
+import { glossAttrs } from '../glossary';
 import type { QueryPair } from '../engine/types';
 import { IconPlus, IconX } from './Icons';
 
@@ -79,7 +80,10 @@ export default function InputsDrawer() {
         <div className="input-group">
           <div className="group-title">
             <span className="tone-dot sky" />
-            {tr(language, 'drawerUrlQuery')} <code className="inline-code">$_GET</code>
+            {tr(language, 'drawerUrlQuery')}{' '}
+            <code className="inline-code" {...glossAttrs('get')}>
+              $_GET
+            </code>
           </div>
           <PairEditor
             pairs={inputs.get}
@@ -96,7 +100,10 @@ export default function InputsDrawer() {
         <div className="input-group">
           <div className="group-title">
             <span className="tone-dot violet" />
-            {tr(language, 'drawerFormBody')} <code className="inline-code">$_POST</code>
+            {tr(language, 'drawerFormBody')}{' '}
+            <code className="inline-code" {...glossAttrs('post')}>
+              $_POST
+            </code>
           </div>
           <PairEditor
             pairs={inputs.post}

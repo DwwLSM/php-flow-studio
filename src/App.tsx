@@ -3,6 +3,7 @@ import Header from './components/Header';
 import EditorPane from './components/EditorPane';
 import FlowCanvas from './components/FlowCanvas';
 import BottomDock from './components/BottomDock';
+import GlossaryProvider from './components/GlossaryProvider';
 import { BASE_STEP_MS, useAppStore } from './state/store';
 import { tr } from './i18n';
 
@@ -53,18 +54,20 @@ export default function App() {
   useDocumentLanguage();
 
   return (
-    <div className="app">
-      <div className="aurora" aria-hidden="true">
-        <span className="aurora-blob aurora-blob--a" />
-        <span className="aurora-blob aurora-blob--b" />
-        <span className="aurora-blob aurora-blob--c" />
+    <GlossaryProvider>
+      <div className="app">
+        <div className="aurora" aria-hidden="true">
+          <span className="aurora-blob aurora-blob--a" />
+          <span className="aurora-blob aurora-blob--b" />
+          <span className="aurora-blob aurora-blob--c" />
+        </div>
+        <Header />
+        <main className="workspace">
+          <EditorPane />
+          <FlowCanvas />
+        </main>
+        <BottomDock />
       </div>
-      <Header />
-      <main className="workspace">
-        <EditorPane />
-        <FlowCanvas />
-      </main>
-      <BottomDock />
-    </div>
+    </GlossaryProvider>
   );
 }

@@ -13,6 +13,7 @@ import type {
   SqlData,
 } from '../../engine/types';
 import { filterRemovedLabel, stageLineLabel, tr, ttlLabel, type StrKey } from '../../i18n';
+import { glossAttrs } from '../../glossary';
 import {
   IconBrowser,
   IconCheck,
@@ -72,7 +73,9 @@ function ActorShell({ type, kicker, title, icon, chip, selected, active, spot, c
         <span className="actor-icon">{icon}</span>
         <div className="actor-titles">
           <span className="actor-kicker">{kicker}</span>
-          <span className="actor-title">{title}</span>
+          <span className="actor-title" {...glossAttrs(type)}>
+            {title}
+          </span>
         </div>
         {chip ? <span className="actor-chip">{chip}</span> : null}
       </div>
@@ -101,13 +104,15 @@ function BrowserNode({ data, selected }: NodeProps) {
         <span className="urlbar-lock">
           <IconLock size={10} />
         </span>
-        <span className="urlbar-text">{d.url}</span>
+        <span className="urlbar-text" {...glossAttrs('get')}>
+          {d.url}
+        </span>
       </div>
 
       {d.post.length > 0 ? (
         <div className="actor-section">
           <div className="section-label">
-            <span>{tr(lang, 'browserFormBody')}</span>
+            <span {...glossAttrs('post')}>{tr(lang, 'browserFormBody')}</span>
             <span className="section-count">{d.post.length}</span>
           </div>
           <div className="kv-list">
@@ -125,7 +130,7 @@ function BrowserNode({ data, selected }: NodeProps) {
 
       <div className="actor-section">
         <div className="section-label">
-          <span>{tr(lang, 'browserCookieJar')}</span>
+          <span {...glossAttrs('cookie')}>{tr(lang, 'browserCookieJar')}</span>
           <span className="section-count">{d.cookies.length}</span>
         </div>
         {d.cookies.length === 0 ? (
@@ -420,7 +425,11 @@ function MysqlNode({ data, selected }: NodeProps) {
       kicker={tr(lang, 'actorMysqlKicker')}
       title={tr(lang, 'actorMysqlTitle')}
       icon={<IconDatabase size={16} />}
-      chip={<span className={'chip chip--' + tone}>{tr(lang, MYSQL_STATUS[d.status] || 'stStandby')}</span>}
+      chip={
+        <span className={'chip chip--' + tone} {...glossAttrs('mysql-connect')}>
+          {tr(lang, MYSQL_STATUS[d.status] || 'stStandby')}
+        </span>
+      }
       selected={selected}
       active={d.__active}
       spot={d.__spot}
