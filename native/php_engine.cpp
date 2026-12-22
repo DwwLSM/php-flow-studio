@@ -361,7 +361,7 @@ struct Lexer {
 };
 
 // ---------- AST ----------
-struct ParseError { int line = 1; string message; string friendly; };
+struct ParseError { int line = 1; string message; string en; string zhHans; string zhHant; };
 
 enum class EK { Name, Lit, Var, Index, Unary, Binary, Assign, Call, Method, Prop, New, Arr, Ternary, Interp };
 
@@ -415,8 +415,8 @@ struct Parser {
   bool matchOp(const char* o) { if (isOp(o)) { adv(); return true; } return false; }
   bool matchKw(const char* k) { if (isKw(k)) { adv(); return true; } return false; }
 
-  void err(int line, const string& msg, const string& friendly) {
-    if (errors.size() < 10) errors.push_back({line, msg, friendly});
+  void err(int line, const string& msg, const string& en, const string& hans, const string& hant) {
+    if (errors.size() < 10) errors.push_back({line, msg, en, hans, hant});
   }
 
   int mkExpr(EK k, int line, size_t start) {
@@ -493,7 +493,7 @@ struct Parser {
   int parseStatement() {
     if (atEnd()) return -1;
     if (matchOp(";")) return -1;
-    if (isOp("}")) { err(curLine(), "Unexpected '}'", "This } doesn't close anything — check the braces above."); adv(); return -1; }
+    if (isOp("}")) { err(curLine(), "Unexpected '}'", "This } doesn't close anything — check the braces above.", "这个 } 没有对应的左括号——检查一下上面的花括号配对。", "這個 } 沒有任何對應的左括號——檢查一下上面的括號配對。"); adv(); return -1; }
     if (isOp("{")) return parseBlock();
     if (cur().kind == TK::Ident) {
       string kw = lower(cur().text);
@@ -503,13 +503,15 @@ struct Parser {
       if (kw == "function") return parseFunction();
       if (kw == "return") return parseReturn();
       if (kw == "else" || kw == "elseif") {
-        err(curLine(), "Unexpected " + kw, "This " + kw + " has no matching if above it.");
+        err(curLine(), "Unexpected " + kw, "This " + kw + " has no matching if above it.", "这个 " + kw + " 上面没有对应的 if。", "這個 " + kw + " 上方沒有對應的 if。");
         adv();
         return -1;
       }
       if (kw == "foreach" || kw == "for" || kw == "switch" || kw == "do" || kw == "try" || kw == "catch" || kw == "class" || kw == "include" || kw == "require" || kw == "global" || kw == "static" || kw == "break" || kw == "continue") {
         err(curLine(), "Unsupported construct: " + kw,
-            "This sandbox simulates if / while / function — " + kw + " isn't supported yet. Try one of the presets for a full tour.");
+            "This sandbox simulates if / while / function — " + kw + " isn't supported yet. Try one of the presets for a full tour.",
+            "这个沙箱模拟的是 if / while / function——暂时不支持 " + kw + "。可以先看看预设示例，走一遍完整流程。",
+            "這個沙箱模擬的是 if / while / function——暫時不支援 " + kw + "。可以先看看預設範例，走一遍完整流程。");
         adv();
         skipConstruct();
         return -1;
@@ -550,7 +552,7 @@ struct Parser {
       if (p == before) adv();
     }
     if (matchOp("}")) stmts[b].end = prev().end;
-    else { stmts[b].end = prev().end; err(curLine(), "Missing '}'", "Add a } to close the block that starts on line " + std::to_string(line) + "."); }
+    else { stmts[b].end = prev().end; err(curLine(), "Missing '}'", "Add a } to close the block that starts on line " + std::to_string(line) + ".", "加一个 } 来闭合从第 " + std::to_string(line) + " 行开始的代码块。", "加上一個 } 來關閉從第 " + std::to_string(line) + " 行開始的區塊。"); }
     return b;
   }
 
@@ -558,9 +560,9 @@ struct Parser {
     int line = curLine();
     size_t st = cur().start;
     if (consumeKw) adv();
-    if (!matchOp("(")) err(line, "Expected '(' after if", "Add a ( right after if — the condition goes inside it.");
+    if (!matchOp("(")) err(line, "Expected '(' after if", "Add a ( right after if — the condition goes inside it.", "在 if 后面加一个 (——条件表达式写在括号里。", "在 if 後面加上一個 (——條件運算式寫在括號裡。");
     int test = parseExpression();
-    if (!matchOp(")")) err(curLine(), "Expected ')'", "I expected a ) to close the if condition that starts on line " + std::to_string(line) + ".");
+    if (!matchOp(")")) err(curLine(), "Expected ')'", "I expected a ) to close the if condition that starts on line " + std::to_string(line) + ".", "这里需要一个 ) 来闭合第 " + std::to_string(line) + " 行开始的 if 条件。", "這裡需要一個 ) 來關閉第 " + std::to_string(line) + " 行開始的 if 條件。");
     int cons = -1;
     if (!atEnd() && !isKw("else") && !isKw("elseif") && !isOp("}")) cons = parseStatement();
     if (cons < 0) cons = mkStmt(SK::Block, line, st);
@@ -597,9 +599,9 @@ struct Parser {
     int line = curLine();
     size_t st = cur().start;
     adv();
-    if (!matchOp("(")) err(line, "Expected '(' after while", "Add a ( right after while — the condition goes inside it.");
+    if (!matchOp("(")) err(line, "Expected '(' after while", "Add a ( right after while — the condition goes inside it.", "在 while 后面加一个 (——条件表达式写在括号里。", "在 while 後面加上一個 (——條件運算式寫在括號裡。");
     int test = parseExpression();
-    if (!matchOp(")")) err(curLine(), "Expected ')'", "I expected a ) to close the while condition on line " + std::to_string(line) + ".");
+    if (!matchOp(")")) err(curLine(), "Expected ')'", "I expected a ) to close the while condition on line " + std::to_string(line) + ".", "这里需要一个 ) 来闭合第 " + std::to_string(line) + " 行的 while 条件。", "這裡需要一個 ) 來關閉第 " + std::to_string(line) + " 行的 while 條件。");
     int body = -1;
     if (!atEnd()) body = parseStatement();
     if (body < 0) body = mkStmt(SK::Block, line, st);
@@ -616,8 +618,8 @@ struct Parser {
     adv();
     string name;
     if (cur().kind == TK::Ident) { name = cur().text; adv(); }
-    else err(curLine(), "Expected a function name", "Give the function a name, like function clean($value) { ... }.");
-    if (!matchOp("(")) err(line, "Expected '('", "Add ( after the function name.");
+    else err(curLine(), "Expected a function name", "Give the function a name, like function clean($value) { ... }.", "给函数起个名字，例如 function clean($value) { ... }。", "替函式取個名字，例如 function clean($value) { ... }。");
+    if (!matchOp("(")) err(line, "Expected '('", "Add ( after the function name.", "在函数名后面加一个 (。", "在函式名稱後面加上一個 (。");
     vector<string> params;
     size_t guard = 0;
     while (!atEnd() && !isOp(")") && guard++ < 200) {
@@ -649,10 +651,10 @@ struct Parser {
 
   void expectSemicolon(int line) {
     if (matchOp(";")) return;
-    if (atEnd()) { err(line, "Expected ';'", "Add a ; at the end of line " + std::to_string(line) + "."); return; }
-    if (isOp("}")) { err(line, "Expected ';'", "Line " + std::to_string(line) + " is missing a ; before this }."); return; }
-    if (curLine() > line) { err(line, "Expected ';'", "Line " + std::to_string(line) + " is missing a ; at the end."); return; }
-    err(curLine(), "Expected ';'", "I expected a ; after the statement on line " + std::to_string(line) + ".");
+    if (atEnd()) { err(line, "Expected ';'", "Add a ; at the end of line " + std::to_string(line) + ".", "在第 " + std::to_string(line) + " 行末尾加一个 ;。", "在第 " + std::to_string(line) + " 行結尾加上一個 ;。"); return; }
+    if (isOp("}")) { err(line, "Expected ';'", "Line " + std::to_string(line) + " is missing a ; before this }.", "第 " + std::to_string(line) + " 行在 } 之前少了一个 ;。", "第 " + std::to_string(line) + " 行在 } 之前少了一個 ;。"); return; }
+    if (curLine() > line) { err(line, "Expected ';'", "Line " + std::to_string(line) + " is missing a ; at the end.", "第 " + std::to_string(line) + " 行末尾少了一个 ;。", "第 " + std::to_string(line) + " 行結尾少了一個 ;。"); return; }
+    err(curLine(), "Expected ';'", "I expected a ; after the statement on line " + std::to_string(line) + ".", "第 " + std::to_string(line) + " 行的语句后面需要一个 ;。", "第 " + std::to_string(line) + " 行的語句後面需要一個 ;。");
   }
 
   // ---------- expressions ----------
@@ -669,7 +671,7 @@ struct Parser {
         int right = parseAssignment();
         EK lk = exprs[left].kind;
         if (lk != EK::Var && lk != EK::Index && lk != EK::Prop) {
-          err(line, "Invalid assignment target", "Only a variable or an array slot can be assigned to — e.g. $name = ... or $list['key'] = ...");
+          err(line, "Invalid assignment target", "Only a variable or an array slot can be assigned to — e.g. $name = ... or $list['key'] = ...", "只有变量或数组槽位可以被赋值——例如 $name = ... 或 $list['key'] = ...", "只有變數或陣列項目可以被指派——例如 $name = ... 或 $list['key'] = ...");
         }
         if (o == "=" && exprs[right].kind == EK::Name) {
           // handled as unknown-word hint later; nothing to do here
@@ -697,7 +699,7 @@ struct Parser {
       adv();
       int cons = -1;
       if (!isOp(":")) cons = parseExpression();
-      if (!matchOp(":")) err(curLine(), "Expected ':'", "Add : and the value to use when the condition is false.");
+      if (!matchOp(":")) err(curLine(), "Expected ':'", "Add : and the value to use when the condition is false.", "加上 : 以及条件不成立时要使用的值。", "加上 : 以及條件不成立時要使用的值。");
       int alt = parseTernary();
       Expr e;
       e.kind = EK::Ternary;
@@ -842,14 +844,14 @@ struct Parser {
       args.push_back(a);
       if (matchOp(",")) continue;
       if (isOp(close)) break;
-      err(curLine(), "Expected ',' or closing bracket", "I expected a comma or " + string(close) + " in the argument list.");
+      err(curLine(), "Expected ',' or closing bracket", "I expected a comma or " + string(close) + " in the argument list.", "参数列表里需要一个逗号或 " + string(close) + "。", "引數清單裡需要一個逗號或 " + string(close) + "。");
       while (!atEnd() && !isOp(",") && !isOp(close) && !isOp(";") && !isOp("}")) adv();
       if (matchOp(",")) continue;
       if (isOp(";") || isOp("}")) break;
       if (p == before) adv();
     }
     if (isOp(close)) adv();
-    else err(curLine(), "Missing closing bracket", "Add " + string(close) + " to close this list.");
+    else err(curLine(), "Missing closing bracket", "Add " + string(close) + " to close this list.", "加上 " + string(close) + " 来闭合这个列表。", "加上 " + string(close) + " 來關閉這個清單。");
     return args;
   }
 
@@ -872,7 +874,7 @@ struct Parser {
           exprs.push_back(std::move(c));
           e = (int)exprs.size() - 1;
         } else if (exprs[e].kind == EK::Var) {
-          err(line, "Variable function call", "Calling a variable as a function isn't simulated — call the function by name, like trim($x).");
+          err(line, "Variable function call", "Calling a variable as a function isn't simulated — call the function by name, like trim($x).", "沙箱不支持把变量当函数调用——请直接写函数名，例如 trim($x)。", "沙箱不支援把變數當成函式呼叫——請直接寫函式名稱，例如 trim($x)。");
           Expr c;
           c.kind = EK::Call;
           c.line = line;
@@ -883,14 +885,14 @@ struct Parser {
           exprs.push_back(std::move(c));
           e = (int)exprs.size() - 1;
         } else {
-          err(line, "Not callable", "This value can't be called like a function.");
+          err(line, "Not callable", "This value can't be called like a function.", "这个值不能像函数一样调用。", "這個值不能像函式一樣呼叫。");
         }
       } else if (isOp("[")) {
         int line = exprs[e].line;
         size_t st = exprs[e].start;
         adv();
         int idx = parseExpression();
-        if (!matchOp("]")) err(curLine(), "Expected ']'", "Add ] after the array key to close it.");
+        if (!matchOp("]")) err(curLine(), "Expected ']'", "Add ] after the array key to close it.", "在数组键后面加 ] 来闭合。", "在陣列索引鍵後面加上 ] 來關閉。");
         Expr ix;
         ix.kind = EK::Index;
         ix.line = line;
@@ -905,7 +907,7 @@ struct Parser {
         size_t st = exprs[e].start;
         adv();
         if (cur().kind != TK::Ident) {
-          err(curLine(), "Expected a name after ->", "Add the property or method name after -> (for example ->connect_error).");
+          err(curLine(), "Expected a name after ->", "Add the property or method name after -> (for example ->connect_error).", "在 -> 后面写上属性或方法名（例如 ->connect_error）。", "在 -> 後面寫上屬性或方法名稱（例如 ->connect_error）。");
           break;
         }
         string name = cur().text;
@@ -939,7 +941,9 @@ struct Parser {
     if (exprs[e].kind == EK::Name) {
       string name = exprs[e].text;
       err(exprs[e].line, "Unknown word '" + name + "'",
-          "I don't know '" + name + "'. In PHP variables start with $ (" + "$" + name + ") and function calls need parentheses (" + name + "()).");
+          "I don't know '" + name + "'. In PHP variables start with $ (" + "$" + name + ") and function calls need parentheses (" + name + "()).",
+          "我不认识 '" + name + "'。PHP 变量要以 $ 开头（$" + name + "），函数调用要带括号（" + name + "()）。",
+          "我不認識 '" + name + "'。PHP 變數要以 $ 開頭（$" + name + "），函式呼叫要帶括號（" + name + "()）。");
     }
     return e;
   }
@@ -958,14 +962,14 @@ struct Parser {
       }
       if (matchOp(",")) continue;
       if (isOp(close)) break;
-      err(curLine(), "Expected ',' or closing bracket", "I expected a comma or a closing bracket in the array.");
+      err(curLine(), "Expected ',' or closing bracket", "I expected a comma or a closing bracket in the array.", "数组里需要一个逗号或右括号。", "陣列裡需要一個逗號或右括號。");
       while (!atEnd() && !isOp(",") && !isOp(close) && !isOp(";")) adv();
       if (matchOp(",")) continue;
       if (isOp(";")) break;
       if (p == before) adv();
     }
     if (isOp(close)) { exprs[e].end = cur().end; adv(); }
-    else { exprs[e].end = prev().end; err(curLine(), "Missing closing bracket", "Add the closing bracket to finish the array."); }
+    else { exprs[e].end = prev().end; err(curLine(), "Missing closing bracket", "Add the closing bracket to finish the array.", "加上右括号来闭合数组。", "加上右括號來關閉陣列。"); }
     return e;
   }
 
@@ -978,7 +982,7 @@ struct Parser {
     }
     if (t.kind == TK::Str) {
       adv();
-      if (t.unterminated) err(t.line, "Unterminated string", "A string on line " + std::to_string(t.line) + " is missing its closing quote.");
+      if (t.unterminated) err(t.line, "Unterminated string", "A string on line " + std::to_string(t.line) + " is missing its closing quote.", "第 " + std::to_string(t.line) + " 行的字符串缺少结尾的引号。", "第 " + std::to_string(t.line) + " 行的字串缺少結尾的引號。");
       if (!t.hasInterp) return mkLit(t.line, t.start, t.end, 1, t.text, 0, false);
       int e = mkExpr(EK::Interp, t.line, t.start);
       exprs[e].end = t.end;
@@ -1018,10 +1022,10 @@ struct Parser {
         adv();
         string cls = "mysqli";
         if (cur().kind == TK::Ident) { cls = cur().text; adv(); }
-        else err(curLine(), "Expected a class name after new", "Write the class after new — for example new mysqli(...).");
+        else err(curLine(), "Expected a class name after new", "Write the class after new — for example new mysqli(...).", "在 new 后面写类名——例如 new mysqli(...)。", "在 new 後面寫上類別名稱——例如 new mysqli(...)。");
         vector<int> args;
         if (matchOp("(")) args = parseArgs(")");
-        else err(curLine(), "Expected '('", "Add parentheses after the class name, like new mysqli(host, user, pass, db).");
+        else err(curLine(), "Expected '('", "Add parentheses after the class name, like new mysqli(host, user, pass, db).", "在类名后面加上括号，例如 new mysqli(host, user, pass, db)。", "在類別名稱後面加上括號，例如 new mysqli(host, user, pass, db)。");
         Expr e;
         e.kind = EK::New;
         e.line = t.line;
@@ -1052,7 +1056,7 @@ struct Parser {
       size_t st = cur().start;
       adv();
       int e = parseExpression();
-      if (!matchOp(")")) err(curLine(), "Expected ')'", "Add ) to close the expression that starts on line " + std::to_string(line) + ".");
+      if (!matchOp(")")) err(curLine(), "Expected ')'", "Add ) to close the expression that starts on line " + std::to_string(line) + ".", "加一个 ) 来闭合第 " + std::to_string(line) + " 行开始的表达式。", "加上一個 ) 來關閉第 " + std::to_string(line) + " 行開始的運算式。");
       return e;
     }
     if (isOp("[")) {
@@ -1066,7 +1070,9 @@ struct Parser {
     string tokText = cur().text;
     if (!atEnd()) {
       err(line, "Unexpected token '" + tokText + "'",
-          "I can't read the '" + (tokText.empty() ? string("?") : tokText) + "' on line " + std::to_string(line) + ". Check for a typo or a missing ; above it.");
+          "I can't read the '" + (tokText.empty() ? string("?") : tokText) + "' on line " + std::to_string(line) + ". Check for a typo or a missing ; above it.",
+          "我看不懂第 " + std::to_string(line) + " 行的 '" + (tokText.empty() ? string("?") : tokText) + "'。检查一下拼写，或者上一行是不是少了 ;。",
+          "我看不懂第 " + std::to_string(line) + " 行的 '" + (tokText.empty() ? string("?") : tokText) + "'。檢查一下拼字，或是上一行是不是少了 ;。");
       adv();
     }
     return placeholder(line, st);
@@ -1106,7 +1112,10 @@ struct DbConn { bool connected = false; bool closed = false; int errno = 0; stri
 struct SqlSlot { bool filled = false; char type = 's'; string value; };
 struct PreparedStmt { int conn = -1; string sql; vector<SqlSlot> slots; bool executed = false; bool closed = false; string table; vector<string> columns; };
 
-struct Bi { string en, zh; };
+struct Bi { string en, zhHans, zhHant; };
+static string biJson(const Bi& b) {
+  return "{\"en\":" + jq(b.en) + ",\"zhHans\":" + jq(b.zhHans) + ",\"zhHant\":" + jq(b.zhHant) + "}";
+}
 struct CookieItem { string name, value, ttl; bool session = false; bool pending = false; };
 struct FilterStage { string fn, raw, out, removed, arg; int line = 0; bool done = false; };
 struct GateCheck { string condition, status, detail; int line = 0; };
@@ -1123,7 +1132,7 @@ struct StepCtx {
   bool hasTip = false;
   Bi tip;
   bool hasError = false;
-  string errEn, errZh;
+  string errEn, errZhHans, errZhHant;
 };
 
 static const double NOW_TS = 1797900000.0; // fixed virtual clock for deterministic cookies
@@ -1385,28 +1394,29 @@ struct Engine {
     else if (edge == "response-link") { from = "server"; to = "response"; }
     else { from = ""; to = ""; }
   }
-  void emitPacket(const string& edge, const string& label, const string& tone, const string& dir) {
+  void emitPacket(const string& edge, const Bi& label, const string& tone, const string& dir) {
     string f, t;
     edgeEnds(edge, f, t);
-    pushAction("{\"type\":\"packet\",\"edge\":" + jq(edge) + ",\"label\":" + jq(label) + ",\"tone\":" + jq(tone) + ",\"direction\":" + jq(dir) + "}");
+    pushAction("{\"type\":\"packet\",\"edge\":" + jq(edge) + ",\"label\":" + biJson(label) + ",\"tone\":" + jq(tone) + ",\"direction\":" + jq(dir) + "}");
     if (!f.empty()) { noteNode(f); noteNode(t); }
   }
-  void emitToast(const string& tone, const string& title, const string& detail) {
-    pushAction("{\"type\":\"toast\",\"tone\":" + jq(tone) + ",\"title\":" + jq(title) + ",\"detail\":" + jq(detail) + "}");
+  void emitToast(const string& tone, const Bi& title, const Bi& detail) {
+    pushAction("{\"type\":\"toast\",\"tone\":" + jq(tone) + ",\"title\":" + biJson(title) + ",\"detail\":" + biJson(detail) + "}");
   }
   void writeVar(const string& name, const string& val) { ctx().writes.push_back({name, val}); }
-  void setExplain(const string& kind, const string& en, const string& zh, const string& tipEn = "", const string& tipZh = "") {
+  void setExplain(const string& kind, const string& en, const string& hans, const string& hant, const string& tipEn = "", const string& tipHans = "", const string& tipHant = "") {
     auto& c = ctx();
     c.hasOverride = true;
     c.kindOverride = kind;
-    c.override_ = {en, zh};
-    if (!tipEn.empty() || !tipZh.empty()) { c.hasTip = true; c.tip = {tipEn, tipZh}; }
+    c.override_ = {en, hans, hant};
+    if (!tipEn.empty() || !tipHans.empty() || !tipHant.empty()) { c.hasTip = true; c.tip = {tipEn, tipHans, tipHant}; }
   }
-  void runtimeError(int line, const string& en, const string& zh) {
+  void runtimeError(int line, const string& en, const string& hans, const string& hant) {
     auto& c = ctx();
     c.hasError = true;
     c.errEn = en;
-    c.errZh = zh;
+    c.errZhHans = hans;
+    c.errZhHant = hant;
     sig = SError;
     serverStatus = "error";
     emitUpdate("server", "{\"status\":\"error\",\"line\":" + jint(line) + "}");
@@ -1744,7 +1754,8 @@ struct Engine {
       case EK::Name:
         runtimeError(x.line,
           "I don't know the word `" + x.text + "`. In PHP variables start with $ — try `$" + x.text + "` — or call a function with parentheses.",
-          "我不认识 `" + x.text + "`。PHP 变量要以 $ 开头（试试 `$" + x.text + "`），函数调用要带括号。");
+          "我不认识 `" + x.text + "`。PHP 变量要以 $ 开头（试试 `$" + x.text + "`），函数调用要带括号。",
+          "我不認識 `" + x.text + "`。PHP 變數要以 $ 開頭（試試 `$" + x.text + "`），函式呼叫要帶括號。");
         return vNull();
       case EK::Interp: {
         string out;
@@ -1860,7 +1871,7 @@ struct Engine {
     if (isGet || isPost) {
       bool exists = (isGet ? getA : postA)->has(key);
       string label = string(isGet ? "GET " : "POST ") + key + (exists ? " = " + toStr(res) : " (missing)");
-      emitPacket("http", label, isGet ? "sky" : "violet", "forward");
+      emitPacket("http", Bi{label, label, label}, isGet ? "sky" : "violet", "forward");
     }
     return res;
   }
@@ -1877,14 +1888,15 @@ struct Engine {
     }
     runtimeError(x.line,
       "Property `->" + x.text + "` isn't simulated for this value. This sandbox only knows mysqli's `connect_error` and `connect_errno`.",
-      "这个值没有 `->" + x.text + "` 属性。沙箱里只模拟了 mysqli 的 `connect_error` 和 `connect_errno`。");
+      "这个值没有 `->" + x.text + "` 属性。沙箱里只模拟了 mysqli 的 `connect_error` 和 `connect_errno`。",
+      "這個值沒有 `->" + x.text + "` 屬性。沙箱裡只模擬了 mysqli 的 `connect_error` 和 `connect_errno`。");
     return vNull();
   }
 
   Value evalNew(Expr& x) {
     string cls = lower(x.text);
     if (cls != "mysqli") {
-      runtimeError(x.line, "Only `new mysqli(...)` is simulated in this sandbox.", "沙箱里只模拟了 `new mysqli(...)` 这一种对象创建。");
+      runtimeError(x.line, "Only `new mysqli(...)` is simulated in this sandbox.", "沙箱里只模拟了 `new mysqli(...)` 这一种对象创建。", "沙箱裡只模擬了 `new mysqli(...)` 這一種物件建立方式。");
       return vNull();
     }
     return doConnect(x.args, x.line);
@@ -1993,7 +2005,8 @@ struct Engine {
     }
     runtimeError(line,
       "I don't simulate `" + x.text + "()` yet. Try trim(), htmlspecialchars(), session_start(), setcookie(), time(), empty(), isset(), strlen() — or the MySQLi methods.",
-      "沙箱暂时还不支持 `" + x.text + "()`。可以试试 trim()、htmlspecialchars()、session_start()、setcookie()、time()、empty()、isset()、strlen()，或者 MySQLi 的方法。");
+      "沙箱暂时还不支持 `" + x.text + "()`。可以试试 trim()、htmlspecialchars()、session_start()、setcookie()、time()、empty()、isset()、strlen()，或者 MySQLi 的方法。",
+      "沙箱暫時還不支援 `" + x.text + "()`。可以試試 trim()、htmlspecialchars()、session_start()、setcookie()、time()、empty()、isset()、strlen()，或是 MySQLi 的方法。");
     return vNull();
   }
 
@@ -2005,7 +2018,7 @@ struct Engine {
       int ci = obj.obj;
       if (m == "prepare") {
         if (x.args.empty()) {
-          runtimeError(x.line, "prepare() needs the SQL string as its first argument.", "prepare() 的第一个参数是 SQL 字符串。");
+          runtimeError(x.line, "prepare() needs the SQL string as its first argument.", "prepare() 的第一个参数是 SQL 字符串。", "prepare() 的第一個參數是 SQL 字串。");
           return vNull();
         }
         Value a = eval(x.args[0]);
@@ -2014,7 +2027,7 @@ struct Engine {
       }
       if (m == "query") {
         if (x.args.empty()) {
-          runtimeError(x.line, "query() needs the SQL string as its first argument.", "query() 的第一个参数是 SQL 字符串。");
+          runtimeError(x.line, "query() needs the SQL string as its first argument.", "query() 的第一个参数是 SQL 字符串。", "query() 的第一個參數是 SQL 字串。");
           return vNull();
         }
         Value a = eval(x.args[0]);
@@ -2034,7 +2047,8 @@ struct Engine {
       }
       runtimeError(x.line,
         "`$conn->" + x.text + "()` isn't part of this MySQLi sandbox. Supported: prepare(), query(), close().",
-        "这个 MySQLi 沙箱里没有 `$conn->" + x.text + "()`。支持的方法有 prepare()、query()、close()。");
+        "这个 MySQLi 沙箱里没有 `$conn->" + x.text + "()`。支持的方法有 prepare()、query()、close()。",
+        "這個 MySQLi 沙箱裡沒有 `$conn->" + x.text + "()`。支援的方法有 prepare()、query()、close()。");
       return vNull();
     }
     if (obj.t == Value::Stmt) {
@@ -2051,12 +2065,14 @@ struct Engine {
       if (m == "close") return doCloseStmt(si, x.line);
       runtimeError(x.line,
         "`$stmt->" + x.text + "()` isn't simulated. Supported: bind_param(), execute(), close().",
-        "沙箱里只模拟了 `$stmt->bind_param()`、`execute()` 和 `close()`。");
+        "沙箱里只模拟了 `$stmt->bind_param()`、`execute()` 和 `close()`。",
+        "沙箱裡只模擬了 `$stmt->bind_param()`、`execute()` 和 `close()`。");
       return vNull();
     }
     runtimeError(x.line,
       "I can't call `->" + x.text + "()` on this value — it isn't a MySQLi connection or statement. Did the earlier line run successfully?",
-      "这个值不是 MySQLi 连接或语句对象，无法调用 `->" + x.text + "()`。检查一下前面的代码是否成功执行。");
+      "这个值不是 MySQLi 连接或语句对象，无法调用 `->" + x.text + "()`。检查一下前面的代码是否成功执行。",
+      "這個值不是 MySQLi 連線或語句物件，無法呼叫 `->" + x.text + "()`。檢查一下前面的程式碼是否成功執行。");
     return vNull();
   }
 
@@ -2069,7 +2085,7 @@ struct Engine {
       if (sig != SNone) return vNull();
       string key = keyOf(keyV);
       if (!sessionStarted) {
-        runtimeError(x.line, "The session isn't started yet. Call `session_start()` before writing to `$_SESSION`.", "会话还没开启。写 `$_SESSION` 之前要先调用 `session_start()`。");
+        runtimeError(x.line, "The session isn't started yet. Call `session_start()` before writing to `$_SESSION`.", "会话还没开启。写 `$_SESSION` 之前要先调用 `session_start()`。", "工作階段還沒開啟。寫 `$_SESSION` 之前要先呼叫 `session_start()`。");
         return vNull();
       }
       Value val = eval(x.b);
@@ -2090,8 +2106,10 @@ struct Engine {
       setExplain("session",
         "Stores `" + key + " = " + shown + "` in the server-side Session Vault. The browser only holds the session ID; the real value never leaves the server.",
         "把 `" + key + " = " + shown + "` 存进服务器端的 Session 保险库。浏览器手里只有会话 ID，真正的数据始终留在服务器。",
+        "把 `" + key + " = " + shown + "` 存進伺服器端的工作階段保險庫。瀏覽器手上只有工作階段 ID，真正的資料始終留在伺服器。",
         "Session data lives on the server — users can't see or edit it, unlike cookies.",
-        "Session 数据保存在服务器上，用户看不到也改不了——这一点和 Cookie 很不一样。");
+        "Session 数据保存在服务器上，用户看不到也改不了——这一点和 Cookie 很不一样。",
+        "工作階段資料存放在伺服器上，使用者看不到也改不了——這一點和 Cookie 很不一樣。");
       return val;
     }
     if (t.kind == EK::Var) {
@@ -2099,7 +2117,8 @@ struct Engine {
       if (name == "_GET" || name == "_POST" || name == "_COOKIE" || name == "_SERVER" || name == "_SESSION") {
         runtimeError(x.line,
           "`$" + name + "` is owned by PHP / the browser — your script can only read it (except individual `$_SESSION['key']` slots).",
-          "`$" + name + "` 归 PHP 或浏览器所有，脚本只能读它（`$_SESSION['key']` 可以单独赋值）。");
+          "`$" + name + "` 归 PHP 或浏览器所有，脚本只能读它（`$_SESSION['key']` 可以单独赋值）。",
+          "`$" + name + "` 歸 PHP 或瀏覽器所有，指令碼只能讀它（`$_SESSION['key']` 可以單獨賦值）。");
         return vNull();
       }
       Value val = eval(x.b);
@@ -2131,7 +2150,7 @@ struct Engine {
         if (!rootName.empty()) setVar(rootName, base);
       }
       if (base.t != Value::ArrT) {
-        runtimeError(x.line, "This value isn't an array, so I can't write to a key on it.", "这个值不是数组，不能用 ['key'] 往里面写东西。");
+        runtimeError(x.line, "This value isn't an array, so I can't write to a key on it.", "这个值不是数组，不能用 ['key'] 往里面写东西。", "這個值不是陣列，不能用 ['key'] 往裡面寫東西。");
         return vNull();
       }
       Value prev = base.arr->get(key);
@@ -2142,7 +2161,7 @@ struct Engine {
       writeVar("$" + rootName + "['" + key + "']", formatValue(val));
       return val;
     }
-    runtimeError(x.line, "I can't assign to this expression.", "这个表达式不能被赋值。");
+    runtimeError(x.line, "I can't assign to this expression.", "这个表达式不能被赋值。", "這個運算式不能被賦值。");
     return vNull();
   }
 };
@@ -2178,20 +2197,24 @@ inline Value Engine::doConnect(const vector<int>& args, int line) {
   if (!spawned["mysql"]) emitSpawn("mysql", jsonMysql());
   else emitUpdate("mysql", mysqlPartial());
   emitConnect("db-link", "server", "mysql", c.connected ? "Connected" : "Connection failed", c.connected ? "amber" : "rose", c.connected ? "ok" : "error", !c.connected, "out-right", "in");
-  emitPacket("db-link", c.connected ? "handshake" : "error 1045", c.connected ? "amber" : "rose", "forward");
+  emitPacket("db-link", c.connected ? Bi{"handshake", "握手", "握手"} : Bi{"error 1045", "error 1045", "error 1045"}, c.connected ? "amber" : "rose", "forward");
   if (c.connected) {
     setExplain("connect",
       "`new mysqli(...)` opens a connection to MySQL at `" + host + "` as `" + user + "` (database `" + (db.empty() ? "(none)" : db) + "`). The pipeline from the PHP server to the database lights up.",
       "`new mysqli(...)` 以 `" + user + "` 的身份连接 `" + host + "` 上的 MySQL（数据库 `" + (db.empty() ? "（未指定）" : db) + "`）。PHP 服务器到数据库之间的管道亮起来了。",
+      "`new mysqli(...)` 以 `" + user + "` 的身分連線到 `" + host + "` 上的 MySQL（資料庫 `" + (db.empty() ? "（未指定）" : db) + "`）。PHP 伺服器到資料庫之間的管線亮起來了。",
       "A real app keeps the host, user and password in configuration or environment variables — never inline in every page.",
-      "真实项目里，主机、用户名、密码应放在配置文件或环境变量中，而不是写在每个页面里。");
+      "真实项目里，主机、用户名、密码应放在配置文件或环境变量中，而不是写在每个页面里。",
+      "真實專案裡，主機、使用者名稱、密碼應放在設定檔或環境變數中，而不是寫在每個頁面裡。");
   } else {
     setExplain("connect",
       "MySQL refused the connection: `" + c.error + "`. The object is still returned, and `$conn->connect_error` is now set — that's what the guard checks next.",
       "MySQL 拒绝了连接：`" + c.error + "`。连接对象仍然会返回，但 `$conn->connect_error` 已经有值——下一步的校验门就会检查它。",
+      "MySQL 拒絕了連線：`" + c.error + "`。連線物件仍然會回傳，但 `$conn->connect_error` 已經有值——下一步的驗證閘門就會檢查它。",
       "Always check `$conn->connect_error` before running queries, and never show raw database errors to users.",
-      "执行查询前一定先检查 `$conn->connect_error`，同时不要把原始数据库错误直接展示给用户。");
-    emitToast("error", "Connection failed", c.error);
+      "执行查询前一定先检查 `$conn->connect_error`，同时不要把原始数据库错误直接展示给用户。",
+      "執行查詢前一定先檢查 `$conn->connect_error`，同時不要把原始資料庫錯誤直接顯示給使用者。");
+    emitToast("error", Bi{"Connection failed", "连接失败", "連線失敗"}, Bi{c.error, c.error, c.error});
   }
   Value v;
   v.t = Value::Conn;
@@ -2201,14 +2224,15 @@ inline Value Engine::doConnect(const vector<int>& args, int line) {
 
 inline Value Engine::doPrepare(int connIdx, const string& sql, int line) {
   if (connIdx < 0 || connIdx >= (int)conns.size()) {
-    runtimeError(line, "I can't find the MySQL connection to prepare on.", "找不到可以用来 prepare 的 MySQL 连接对象。");
+    runtimeError(line, "I can't find the MySQL connection to prepare on.", "找不到可以用来 prepare 的 MySQL 连接对象。", "找不到可以用來 prepare 的 MySQL 連線物件。");
     return vNull();
   }
   DbConn& c = conns[connIdx];
   if (!c.connected || c.closed) {
     runtimeError(line,
       "The MySQL connection isn't open, so `prepare()` can't run. Check `$conn->connect_error` and make sure the connection succeeded first.",
-      "MySQL 连接没有建立，`prepare()` 无法执行。先检查 `$conn->connect_error`，确认连接成功后再 prepare。");
+      "MySQL 连接没有建立，`prepare()` 无法执行。先检查 `$conn->connect_error`，确认连接成功后再 prepare。",
+      "MySQL 連線沒有建立，`prepare()` 無法執行。先檢查 `$conn->connect_error`，確認連線成功後再 prepare。");
     return vNull();
   }
   PreparedStmt st;
@@ -2233,12 +2257,14 @@ inline Value Engine::doPrepare(int connIdx, const string& sql, int line) {
   else emitUpdate("sql", sqlPartial());
   emitConnect("prepare-link", "server", "sql", "prepare()", "rose", "active", true, "out-bottom", "in");
   emitConnect("exec-link", "sql", "mysql", "execute()", "rose", "idle", true, "out", "in");
-  emitPacket("prepare-link", "SQL template", "rose", "forward");
+  emitPacket("prepare-link", Bi{"SQL template", "SQL 模板", "SQL 範本"}, "rose", "forward");
   setExplain("prepare",
     "`prepare()` sends the SQL template to MySQL to be compiled first. Each `?` is a placeholder — the query's structure is fixed before any user data is involved, which is what defuses SQL injection.",
     "`prepare()` 先把 SQL 模板交给 MySQL 编译。每个 `?` 都是占位符——在用户数据出现之前，查询结构就已经固定，这正是防住 SQL 注入的关键。",
+    "`prepare()` 先把 SQL 範本交給 MySQL 編譯，這就是「預處理」的第一步。每個 `?` 都是佔位符——在使用者資料出現之前，查詢結構就已經固定，這正是擋住 SQL 注入的關鍵。",
     "Prepared statements keep SQL and data on separate tracks. Try typing  ' OR 1=1 --  as the username and watch it stay harmless data.",
-    "预处理语句让 SQL 和用户数据各走各的路。试试把用户名改成  ' OR 1=1 --  ，看它只能乖乖当普通文本。");
+    "预处理语句让 SQL 和用户数据各走各的路。试试把用户名改成  ' OR 1=1 --  ，看它只能乖乖当普通文本。",
+    "預處理語句讓 SQL 和使用者資料各走各的路。試試把使用者名稱改成  ' OR 1=1 --  ，看它只能乖乖當成一般文字。");
   Value v;
   v.t = Value::Stmt;
   v.obj = sid;
@@ -2247,16 +2273,16 @@ inline Value Engine::doPrepare(int connIdx, const string& sql, int line) {
 
 inline Value Engine::doBind(int stmtIdx, const vector<Value>& argv, int line) {
   if (stmtIdx < 0 || stmtIdx >= (int)stmts.size()) {
-    runtimeError(line, "I can't find the prepared statement to bind values to.", "找不到要绑定参数的预处理语句对象。");
+    runtimeError(line, "I can't find the prepared statement to bind values to.", "找不到要绑定参数的预处理语句对象。", "找不到要綁定參數的預處理語句物件。");
     return vNull();
   }
   PreparedStmt& st = stmts[stmtIdx];
   if (st.slots.empty()) {
-    runtimeError(line, "This prepared statement has no `?` placeholders, so there is nothing to bind.", "这条预处理语句没有 `?` 占位符，不需要 bind_param()。");
+    runtimeError(line, "This prepared statement has no `?` placeholders, so there is nothing to bind.", "这条预处理语句没有 `?` 占位符，不需要 bind_param()。", "這條預處理語句沒有 `?` 佔位符，不需要 bind_param()。");
     return vNull();
   }
   if (argv.empty()) {
-    runtimeError(line, "bind_param() needs a type string first, for example `bind_param('ss', $user, $email)`.", "bind_param() 的第一个参数是类型字符串，例如 `bind_param('ss', $user, $email)`。");
+    runtimeError(line, "bind_param() needs a type string first, for example `bind_param('ss', $user, $email)`.", "bind_param() 的第一个参数是类型字符串，例如 `bind_param('ss', $user, $email)`。", "bind_param() 的第一個參數是類型字串，例如 `bind_param('ss', $user, $email)`。");
     return vNull();
   }
   string types = toStr(argv[0]);
@@ -2264,11 +2290,12 @@ inline Value Engine::doBind(int stmtIdx, const vector<Value>& argv, int line) {
   if (argc != (int)st.slots.size()) {
     runtimeError(line,
       "bind_param() got " + std::to_string(argc) + " value(s) but the SQL has " + std::to_string(st.slots.size()) + " ? placeholder(s). Match them one-to-one.",
-      "bind_param() 传了 " + std::to_string(argc) + " 个值，但 SQL 里有 " + std::to_string(st.slots.size()) + " 个 ? 占位符，需要一一对应。");
+      "bind_param() 传了 " + std::to_string(argc) + " 个值，但 SQL 里有 " + std::to_string(st.slots.size()) + " 个 ? 占位符，需要一一对应。",
+      "bind_param() 傳了 " + std::to_string(argc) + " 個值，但 SQL 裡有 " + std::to_string(st.slots.size()) + " 個 ? 佔位符，需要一一對應。");
     return vNull();
   }
   if ((int)types.size() != (int)st.slots.size()) {
-    runtimeError(line, "The type string in bind_param() should have one letter per ? slot — for example 'ss' for two strings.", "bind_param() 的类型字符串要和 ? 的数量一致，比如两个字符串用 'ss'。");
+    runtimeError(line, "The type string in bind_param() should have one letter per ? slot — for example 'ss' for two strings.", "bind_param() 的类型字符串要和 ? 的数量一致，比如两个字符串用 'ss'。", "bind_param() 的類型字串要和 ? 的數量一致，例如兩個字串用 'ss'。");
     return vNull();
   }
   for (size_t i = 0; i < st.slots.size(); ++i) {
@@ -2288,24 +2315,26 @@ inline Value Engine::doBind(int stmtIdx, const vector<Value>& argv, int line) {
   setExplain("bind",
     "`bind_param('" + types + "', ...)` snaps " + pairsEn + " into the `?` slots. The values travel to MySQL separately from the SQL text, so quotes or dashes inside them can never change the query.",
     "`bind_param('" + types + "', ...)` 把 " + pairsZh + " 按类型卡进 `?` 槽位。它们和 SQL 文本分开送到 MySQL，所以值里就算有引号、横线，也改不了查询结构。",
+    "`bind_param('" + types + "', ...)` 把 " + pairsZh + " 按類型卡進 `?` 位置。它們和 SQL 文字分開送到 MySQL，所以值裡就算有引號、橫線，也改不了查詢結構。",
     "The first argument is a type map: s = string, i = integer, d = decimal, b = blob.",
-    "第一个参数是类型表：s 表示字符串，i 表示整数，d 表示小数，b 表示二进制。");
+    "第一个参数是类型表：s 表示字符串，i 表示整数，d 表示小数，b 表示二进制。",
+    "第一個參數是類型表：s 代表字串，i 代表整數，d 代表小數，b 代表二進位。");
   return vBool(true);
 }
 
 inline Value Engine::doExecute(int stmtIdx, int line) {
   if (stmtIdx < 0 || stmtIdx >= (int)stmts.size()) {
-    runtimeError(line, "I can't find the prepared statement to execute.", "找不到要执行的预处理语句对象。");
+    runtimeError(line, "I can't find the prepared statement to execute.", "找不到要执行的预处理语句对象。", "找不到要執行的預處理語句物件。");
     return vNull();
   }
   PreparedStmt& st = stmts[stmtIdx];
   if (st.closed) {
-    runtimeError(line, "This statement was already closed — call `prepare()` again before `execute()`.", "这条语句已经关闭了——要再执行需要重新 `prepare()`。");
+    runtimeError(line, "This statement was already closed — call `prepare()` again before `execute()`.", "这条语句已经关闭了——要再执行需要重新 `prepare()`。", "這條語句已經關閉了——要再執行需要重新 `prepare()`。");
     return vNull();
   }
   for (size_t i = 0; i < st.slots.size(); ++i) {
     if (!st.slots[i].filled) {
-      runtimeError(line, "This statement still has empty `?` slots. Call `bind_param()` before `execute()`.", "这条语句的 `?` 槽位还没填满。先调用 `bind_param()`，再 `execute()`。");
+      runtimeError(line, "This statement still has empty `?` slots. Call `bind_param()` before `execute()`.", "这条语句的 `?` 槽位还没填满。先调用 `bind_param()`，再 `execute()`。", "這條語句的 `?` 位置還沒填滿。先呼叫 `bind_param()`，再 `execute()`。");
       return vNull();
     }
   }
@@ -2320,43 +2349,48 @@ inline Value Engine::doExecute(int stmtIdx, int line) {
   emitUpdate("sql", sqlPartial());
   emitUpdate("mysql", mysqlPartial());
   emitConnect("exec-link", "sql", "mysql", "execute()", "rose", "ok", false, "out", "in");
-  emitPacket("exec-link", "INSERT · 1 row", "rose", "forward");
+  emitPacket("exec-link", Bi{"INSERT · 1 row", "INSERT · 1 行", "INSERT · 1 筆"}, "rose", "forward");
   string tname = table.empty() ? string("users") : table;
-  emitToast("ok", "1 row inserted", tname + " has a new row");
+  emitToast("ok", Bi{"1 row inserted", "已插入 1 行", "已新增 1 筆資料"}, Bi{tname + " has a new row", tname + " 表多了一行", tname + " 資料表多了一筆資料"});
   setExplain("execute",
     "`execute()` runs the prepared statement with the bound values. MySQL inserts one new row into `" + tname + "` — watch it slide into the table.",
     "`execute()` 带着绑定好的值执行预处理语句。MySQL 往 `" + tname + "` 表插入一条新记录——看它滑进右侧的表格里。",
+    "`execute()` 帶著綁定好的值執行預處理語句。MySQL 往 `" + tname + "` 資料表插入一筆新資料——看它滑進右側的表格裡。",
     "One execute() inserts one row. The SQL structure never changes, no matter what the data says.",
-    "每执行一次 execute() 插入一行。不管数据内容是什么，SQL 结构都不会改变。");
+    "每执行一次 execute() 插入一行。不管数据内容是什么，SQL 结构都不会改变。",
+    "每執行一次 execute() 就插入一筆資料。不管資料內容是什麼，SQL 結構都不會改變。");
   return vBool(true);
 }
 
 inline Value Engine::doQuery(int connIdx, const string& sql, int line) {
   if (connIdx < 0 || connIdx >= (int)conns.size()) {
-    runtimeError(line, "I can't find the MySQL connection to query on.", "找不到可以用来 query 的 MySQL 连接对象。");
+    runtimeError(line, "I can't find the MySQL connection to query on.", "找不到可以用来 query 的 MySQL 连接对象。", "找不到可以用來 query 的 MySQL 連線物件。");
     return vNull();
   }
   DbConn& c = conns[connIdx];
   if (!c.connected || c.closed) {
-    runtimeError(line, "The MySQL connection isn't open, so `query()` can't run. Check `$conn->connect_error` first.", "MySQL 连接没有建立，`query()` 无法执行。先检查 `$conn->connect_error`。");
+    runtimeError(line, "The MySQL connection isn't open, so `query()` can't run. Check `$conn->connect_error` first.", "MySQL 连接没有建立，`query()` 无法执行。先检查 `$conn->connect_error`。", "MySQL 連線沒有建立，`query()` 無法執行。先檢查 `$conn->connect_error`。");
     return vNull();
   }
   ParsedInsert pi = parseInsertSql(sql);
   if (!pi.ok) {
     runtimeError(line,
       "This sandbox only runs INSERT INTO ... (columns) VALUES (...) queries through query(). Try the prepared-statement preset for the safer pattern.",
-      "沙箱里的 query() 只模拟 INSERT INTO ... (列名) VALUES (...) 这种插入语句。想学更安全的方式，可以看预处理语句的预设示例。");
+      "沙箱里的 query() 只模拟 INSERT INTO ... (列名) VALUES (...) 这种插入语句。想学更安全的方式，可以看预处理语句的预设示例。",
+      "沙箱裡的 query() 只模擬 INSERT INTO ... (欄位) VALUES (...) 這種插入語句。想學更安全的方式，可以看預處理語句的預設範例。");
     return vNull();
   }
   insertRow(pi.table, pi.columns, pi.values);
   emitUpdate("mysql", mysqlPartial());
-  emitPacket("db-link", "INSERT · 1 row", "amber", "forward");
-  emitToast("ok", "1 row inserted", pi.table + " has a new row");
+  emitPacket("db-link", Bi{"INSERT · 1 row", "INSERT · 1 行", "INSERT · 1 筆"}, "amber", "forward");
+  emitToast("ok", Bi{"1 row inserted", "已插入 1 行", "已新增 1 筆資料"}, Bi{pi.table + " has a new row", pi.table + " 表多了一行", pi.table + " 資料表多了一筆資料"});
   setExplain("query",
     "`query()` sends this SQL string straight to MySQL. One row is inserted into `" + pi.table + "`.",
     "`query()` 把这条 SQL 字符串直接交给 MySQL 执行，`" + pi.table + "` 表里多了一行。",
+    "`query()` 把這條 SQL 字串直接交給 MySQL 執行，`" + pi.table + "` 資料表裡多了一筆資料。",
     "Building SQL by pasting user input into the string is the classic injection hole — compare with the prepared version in preset 4.",
-    "把用户输入直接拼进 SQL 字符串是经典的注入漏洞——对比一下第 4 个预设里的预处理写法。");
+    "把用户输入直接拼进 SQL 字符串是经典的注入漏洞——对比一下第 4 个预设里的预处理写法。",
+    "把使用者輸入直接拼進 SQL 字串是經典的注入漏洞——對比一下第 4 個預設範例裡的預處理寫法。");
   return vBool(true);
 }
 
@@ -2368,7 +2402,8 @@ inline Value Engine::doCloseConn(int connIdx, int line) {
   emitConnect("db-link", "server", "mysql", "Closed", "slate", "idle", true, "out-right", "in");
   setExplain("close",
     "Closes the MySQL connection. The pipeline goes idle — free the connection as soon as you're done with it.",
-    "关闭 MySQL 连接，管道随之空闲。用完数据库后及时释放连接是个好习惯。");
+    "关闭 MySQL 连接，管道随之空闲。用完数据库后及时释放连接是个好习惯。",
+    "關閉 MySQL 連線，管線隨之閒置。用完資料庫後及時釋放連線是個好習慣。");
   return vBool(true);
 }
 
@@ -2379,13 +2414,14 @@ inline Value Engine::doCloseStmt(int stmtIdx, int line) {
   if (spawned["sql"]) emitUpdate("sql", sqlPartial());
   setExplain("close",
     "Closes the prepared statement on the MySQL server. The blueprint is done — `$stmt` can't be executed again.",
-    "关闭 MySQL 服务器上的预处理语句。这张 SQL 蓝图已经收工，`$stmt` 不能再执行了。");
+    "关闭 MySQL 服务器上的预处理语句。这张 SQL 蓝图已经收工，`$stmt` 不能再执行了。",
+    "關閉 MySQL 伺服器上的預處理語句。這張 SQL 藍圖已經收工，`$stmt` 不能再執行了。");
   return vBool(true);
 }
 
 inline Value Engine::doSessionStart(int line) {
   if (sessionStarted) {
-    setExplain("session", "The session is already active — `session_start()` just resumes it.", "会话已经开启过了，`session_start()` 这次只是继续使用它。");
+    setExplain("session", "The session is already active — `session_start()` just resumes it.", "会话已经开启过了，`session_start()` 这次只是继续使用它。", "工作階段已經開啟過了，`session_start()` 這次只是繼續使用它。");
     return vBool(true);
   }
   sessionStarted = true;
@@ -2393,47 +2429,66 @@ inline Value Engine::doSessionStart(int line) {
   if (!spawned["session"]) emitSpawn("session", jsonSession());
   else emitUpdate("session", sessionPartial());
   addCookie("PHPSESSID", sessionId, "session", true);
-  emitPacket("http", "Set-Cookie PHPSESSID", "emerald", "back");
-  if (headersSent) emitToast("info", "Headers already sent", "session_start() ran after output — in real PHP the session cookie would be refused.");
+  emitPacket("http", Bi{"Set-Cookie PHPSESSID", "Set-Cookie PHPSESSID", "Set-Cookie PHPSESSID"}, "emerald", "back");
+  if (headersSent) emitToast("info", Bi{"Headers already sent", "响应头已发送", "標頭已傳送"}, Bi{"session_start() ran after output — in real PHP the session cookie would be refused.", "session_start() 在输出之后才运行——真实 PHP 会拒绝发送会话 Cookie。", "session_start() 在輸出之後才執行——真實 PHP 會拒絕傳送工作階段 Cookie。"});
   setExplain("session",
     "`session_start()` opens (or resumes) a server-side session. PHP generates a session ID, keeps it in the Session Vault and sends it to the browser as the `PHPSESSID` cookie, so the next request can find the same session.",
     "`session_start()` 在服务器上开启（或恢复）一次会话。PHP 生成会话 ID 存进 Session 保险库，并通过 `PHPSESSID` cookie 交给浏览器，下次请求就能凭它找回同一份会话。",
+    "`session_start()` 在伺服器上開啟（或恢復）一次工作階段。PHP 產生工作階段 ID 存進 Session 保險庫，並透過 `PHPSESSID` cookie 交給瀏覽器，下次請求就能憑它找回同一份工作階段。",
     "Call session_start() before any output (before echo or HTML) — headers must be sent first.",
-    "session_start() 要放在任何输出（echo 或 HTML）之前——响应头必须先发出去。");
+    "session_start() 要放在任何输出（echo 或 HTML）之前——响应头必须先发出去。",
+    "session_start() 要放在任何輸出（echo 或 HTML）之前——回應標頭必須先送出去。");
   return vBool(true);
+}
+
+static string humanTtlLocal(double secs, int lang) {
+  long s = (long)secs;
+  if (s <= 0) return lang == 0 ? "expired" : (lang == 1 ? "已过期" : "已過期");
+  if (s % 86400 == 0) { long n = s / 86400; if (lang == 0) return std::to_string(n) + (n == 1 ? " day" : " days"); return std::to_string(n) + " 天"; }
+  if (s % 3600 == 0) { long n = s / 3600; if (lang == 0) return std::to_string(n) + (n == 1 ? " hour" : " hours"); return std::to_string(n) + (lang == 1 ? " 小时" : " 小時"); }
+  if (s % 60 == 0) { long n = s / 60; if (lang == 0) return std::to_string(n) + (n == 1 ? " minute" : " minutes"); return std::to_string(n) + (lang == 1 ? " 分钟" : " 分鐘"); }
+  if (lang == 0) return std::to_string(s) + (s == 1 ? " second" : " seconds");
+  return std::to_string(s) + " 秒";
 }
 
 inline Value Engine::doSetCookie(const vector<Value>& av, int line) {
   if (av.empty()) {
-    runtimeError(line, "setcookie() needs at least a cookie name.", "setcookie() 至少要传入 cookie 的名字。");
+    runtimeError(line, "setcookie() needs at least a cookie name.", "setcookie() 至少要传入 cookie 的名字。", "setcookie() 至少要傳入 cookie 的名稱。");
     return vNull();
   }
   string name = toStr(av[0]);
   string value = av.size() > 1 ? toStr(av[1]) : "";
   string ttl = "session";
+  string ttlHans = "会话期间";
+  string ttlHant = "工作階段期間";
   bool sessionCookie = true;
   if (av.size() > 2 && av[2].t != Value::Null) {
     double exp = toNum(av[2]);
-    if (exp > 0 && exp < NOW_TS - 1000) {
-      // treat small numbers as a relative TTL in seconds
-      ttl = humanTtl(exp);
-      sessionCookie = false;
-    } else if (exp > NOW_TS) {
-      ttl = humanTtl(exp - NOW_TS);
+    double rel = 0;
+    if (exp > 0 && exp < NOW_TS - 1000) rel = exp;      // a small number = relative TTL in seconds
+    else if (exp > NOW_TS) rel = exp - NOW_TS;
+    if (rel > 0) {
+      ttl = humanTtl(rel);
+      ttlHans = humanTtlLocal(rel, 1);
+      ttlHant = humanTtlLocal(rel, 2);
       sessionCookie = false;
     } else if (exp > 0) {
       ttl = "expired";
+      ttlHans = "已过期";
+      ttlHant = "已過期";
       sessionCookie = false;
     }
   }
   addCookie(name, value, ttl, sessionCookie);
-  emitPacket("http", "Set-Cookie " + name + "=" + value + " · " + ttl, "amber", "back");
-  if (headersSent) emitToast("info", "Headers already sent", "setcookie() ran after output — in real PHP the cookie would be ignored.");
+  emitPacket("http", Bi{"Set-Cookie " + name + "=" + value + " · " + ttl, "Set-Cookie " + name + "=" + value + " · " + ttlHans, "Set-Cookie " + name + "=" + value + " · " + ttlHant}, "amber", "back");
+  if (headersSent) emitToast("info", Bi{"Headers already sent", "响应头已发送", "標頭已傳送"}, Bi{"setcookie() ran after output — in real PHP the cookie would be ignored.", "setcookie() 在输出之后才运行——真实 PHP 会忽略这个 Cookie。", "setcookie() 在輸出之後才執行——真實 PHP 會忽略這個 Cookie。"});
   setExplain("cookie",
     "`setcookie()` sends `Set-Cookie: " + name + "=" + value + "` with a lifetime of " + ttl + ". The browser files it in its cookie jar and sends it back on the next request.",
-    "`setcookie()` 发出 `Set-Cookie: " + name + "=" + value + "`，有效期 " + ttl + "。浏览器把它收进 Cookie 罐，并在下一次请求时自动带上。",
+    "`setcookie()` 发出 `Set-Cookie: " + name + "=" + value + "`，有效期 " + ttlHans + "。浏览器把它收进 Cookie 罐，并在下一次请求时自动带上。",
+    "`setcookie()` 送出 `Set-Cookie: " + name + "=" + value + "`，有效期 " + ttlHant + "。瀏覽器把它收進 Cookie 罐，並在下一次請求時自動帶上。",
     "Cookies live in users' browsers and can be read or edited — store a random token, never secrets.",
-    "Cookie 存在用户浏览器里，可以被查看和修改——里面应该放随机的令牌，而不是机密信息。");
+    "Cookie 存在用户浏览器里，可以被查看和修改——里面应该放随机的令牌，而不是机密信息。",
+    "Cookie 存在使用者的瀏覽器裡，可以被查看和修改——裡面應該放隨機的權杖，而不是機密資訊。");
   return vBool(true);
 }
 
@@ -2444,15 +2499,19 @@ inline void Engine::doDie(const string& msg, int line) {
     emitSpawn("response", jsonResponse());
     emitConnect("response-link", "server", "response", "200 OK", "lime", "ok", false, "out-right", "in");
   } else emitUpdate("response", responsePartial());
-  emitPacket("response-link", msg.empty() ? string("response") : truncChars(msg, 28), "rose", "forward");
-  emitToast("error", "Script stopped", msg.empty() ? string("die() was called") : truncChars(msg, 90));
+  if (msg.empty()) emitPacket("response-link", Bi{"response", "响应", "回應"}, "rose", "forward");
+  else { string dm = truncChars(msg, 28); emitPacket("response-link", Bi{dm, dm, dm}, "rose", "forward"); }
+  if (msg.empty()) emitToast("error", Bi{"Script stopped", "脚本已停止", "指令碼已停止"}, Bi{"die() was called", "die() 被调用了", "die() 被呼叫了"});
+  else { string dt = truncChars(msg, 90); emitToast("error", Bi{"Script stopped", "脚本已停止", "指令碼已停止"}, Bi{dt, dt, dt}); }
   serverStatus = "halted";
   emitUpdate("server", "{\"status\":\"halted\",\"line\":" + jint(line) + "}");
   setExplain("die",
     "`die()` stops the script immediately and sends its message to the browser as the response. Nothing after this line runs.",
     "`die()` 立刻终止脚本，并把这句话作为响应发回浏览器。这一行之后的代码一行都不会执行。",
+    "`die()` 立刻終止指令碼，並把這句話當作回應傳回瀏覽器。這一行之後的程式碼一行都不會執行。",
     "die() is a blunt tool — handy for quick validation, but real apps usually render a friendly error page.",
-    "die() 很直接——做快速校验很方便，不过真实项目里通常会给用户展示一个友好的错误页面。");
+    "die() 很直接——做快速校验很方便，不过真实项目里通常会给用户展示一个友好的错误页面。",
+    "die() 很直接——做快速驗證很方便，不過真實專案裡通常會給使用者一個友善的錯誤頁面。");
   sig = SDie;
   dieMessage = msg;
 }
@@ -2466,8 +2525,12 @@ inline void Engine::appendOutput(const string& text, bool halted, int line, bool
     emitSpawn("response", jsonResponse());
     emitConnect("response-link", "server", "response", "200 OK", "lime", "ok", false, "out-right", "in");
   } else emitUpdate("response", responsePartial());
-  emitPacket("response-link", text.empty() ? string("response") : truncChars(text, 28), "lime", "forward");
-  if (first && toast) emitToast("ok", "200 OK", "text/html · " + std::to_string(text.size()) + " bytes");
+  if (text.empty()) emitPacket("response-link", Bi{"response", "响应", "回應"}, "lime", "forward");
+  else { string tm = truncChars(text, 28); emitPacket("response-link", Bi{tm, tm, tm}, "lime", "forward"); }
+  if (first && toast) {
+    string nb = std::to_string(text.size());
+    emitToast("ok", Bi{"200 OK", "200 OK", "200 OK"}, Bi{"text/html · " + nb + " bytes", "text/html · " + nb + " 字节", "text/html · " + nb + " 位元組"});
+  }
   headersSent = true;
 }
 
@@ -2527,8 +2590,8 @@ static void pushStepJson(Engine& E, const StepCtx& c, const string& kind, const 
   if (std::find(nodes.begin(), nodes.end(), "server") == nodes.end()) nodes.push_back("server");
   string j = "{\"line\":" + jint(c.line) + ",\"kind\":" + jq(kind) + ",\"nodes\":" + jsonStrArray(nodes) + ",\"actions\":[";
   for (size_t i = 0; i < c.actions.size(); ++i) { if (i) j += ","; j += c.actions[i]; }
-  j += "],\"explain\":{\"en\":" + jq(ex.en) + ",\"zh\":" + jq(ex.zh) + "},\"tip\":";
-  if (hasTip) j += "{\"en\":" + jq(tip.en) + ",\"zh\":" + jq(tip.zh) + "}";
+  j += "],\"explain\":" + biJson(ex) + ",\"tip\":";
+  if (hasTip) j += biJson(tip);
   else j += "null";
   j += ",\"writes\":" + writesJson(c.writes) + "}";
   E.steps.push_back(j);
@@ -2547,7 +2610,8 @@ static void finalizeError(Engine& E) {
   E.stack.pop_back();
   Bi ex;
   ex.en = c.errEn;
-  ex.zh = c.errZh;
+  ex.zhHans = c.errZhHans;
+  ex.zhHant = c.errZhHant;
   pushStepJson(E, c, "error", ex, false, Bi());
 }
 
@@ -2569,7 +2633,8 @@ static void finalizeOnSignal(Engine& E) {
 // ---------- explain helpers ----------
 static Bi buildFilterExplain(Engine& E, int before, const string& target) {
   string en = target.empty() ? "Cleans the value before using it: " : "Cleans the value before storing it in `" + target + "`: ";
-  string zh = target.empty() ? "先把值清洗一遍：" : "先清洗再存进 `" + target + "`：";
+  string hans = target.empty() ? "先把值清洗一遍：" : "先清洗再存进 `" + target + "`：";
+  string hant = target.empty() ? "先把值清理一遍：" : "先清理再存進 `" + target + "`：";
   int n = (int)E.filterStages.size() - before;
   for (int i = 0; i < n; ++i) {
     auto& st = E.filterStages[before + i];
@@ -2580,34 +2645,39 @@ static Bi buildFilterExplain(Engine& E, int before, const string& target) {
         int chars = 0;
         for (char c : st.removed) { if (c >= '0' && c <= '9') chars = chars * 10 + (c - '0'); else break; }
         en += "`htmlspecialchars()` escapes " + std::to_string(chars) + " HTML character" + (chars == 1 ? "" : "s");
-        zh += "`htmlspecialchars()` 转义了 " + std::to_string(chars) + " 个 HTML 字符";
+        hans += "`htmlspecialchars()` 转义了 " + std::to_string(chars) + " 个 HTML 字符";
+        hant += "`htmlspecialchars()` 跳脫了 " + std::to_string(chars) + " 個 HTML 字元";
       } else {
         en += "`htmlspecialchars()` finds no HTML characters to escape";
-        zh += "`htmlspecialchars()` 没有发现需要转义的 HTML 字符";
+        hans += "`htmlspecialchars()` 没有发现需要转义的 HTML 字符";
+        hant += "`htmlspecialchars()` 沒有發現需要跳脫的 HTML 字元";
       }
     } else {
       if (st.removed.rfind("no change", 0) != 0) {
         int spaces = 0;
         for (char c : st.removed) { if (c >= '0' && c <= '9') spaces = spaces * 10 + (c - '0'); else break; }
         en += "`" + st.fn + "()` removes " + std::to_string(spaces) + " space" + (spaces == 1 ? "" : "s");
-        zh += "`" + st.fn + "()` 去掉了 " + std::to_string(spaces) + " 个空格";
+        hans += "`" + st.fn + "()` 去掉了 " + std::to_string(spaces) + " 个空格";
+        hant += "`" + st.fn + "()` 去掉了 " + std::to_string(spaces) + " 個空格";
       } else {
         en += "`" + st.fn + "()` finds no extra spaces";
-        zh += "`" + st.fn + "()` 没有多余的空格要去掉";
+        hans += "`" + st.fn + "()` 没有多余的空格要去掉";
+        hant += "`" + st.fn + "()` 沒有多餘的空格要去掉";
       }
     }
-    if (!last) { en += ", then "; zh += "，"; }
-    else en += ".";
+    if (!last) { en += ", then "; hans += "，"; hant += "，"; }
   }
   if (n > 0) {
     string rawShown = quoteDisplay(truncChars(E.filterStages[before].raw, 24));
     string outShown = quoteDisplay(truncChars(E.filterStages[before + n - 1].out, 24));
-    en += " Result: " + rawShown + " → " + outShown + ".";
-    zh += "。结果：" + rawShown + " → " + outShown + "。";
+    en += ". Result: " + rawShown + " → " + outShown + ".";
+    hans += "。结果：" + rawShown + " → " + outShown + "。";
+    hant += "。結果：" + rawShown + " → " + outShown + "。";
   }
   Bi b;
   b.en = en;
-  b.zh = zh;
+  b.zhHans = hans;
+  b.zhHant = hant;
   return b;
 }
 
@@ -2650,25 +2720,31 @@ static Bi buildAssignExplain(Engine& E, int e, const Value& v) {
     if (isGet) {
       if (exists) {
         ex.en = "`$_GET['" + key + "']` reads `" + key + "` from the URL query string — the browser sent `" + Engine::toStr(v) + "` — and stores it in `" + tname + "`.";
-        ex.zh = "`$_GET['" + key + "']` 从 URL 查询参数里读出 `" + key + " = " + Engine::toStr(v) + "`，存进 `" + tname + "`。";
+        ex.zhHans = "`$_GET['" + key + "']` 从 URL 查询参数里读出 `" + key + " = " + Engine::toStr(v) + "`，存进 `" + tname + "`。";
+        ex.zhHant = "`$_GET['" + key + "']` 從 URL 查詢字串裡讀出 `" + key + " = " + Engine::toStr(v) + "`，存進 `" + tname + "`。";
       } else if (hasDefault) {
         ex.en = "`$_GET['" + key + "']` looks in the URL query string, but `" + key + "` wasn't sent — so `??` falls back to the default " + quoteDisplay(defDisp) + " and stores it in `" + tname + "`.";
-        ex.zh = "`$_GET['" + key + "']` 去 URL 查询参数里找 `" + key + "`，但这次没有传——`??` 退回默认值 " + quoteDisplay(defDisp) + "，存进 `" + tname + "`。";
+        ex.zhHans = "`$_GET['" + key + "']` 去 URL 查询参数里找 `" + key + "`，但这次没有传——`??` 退回默认值 " + quoteDisplay(defDisp) + "，存进 `" + tname + "`。";
+        ex.zhHant = "`$_GET['" + key + "']` 去 URL 查詢字串裡找 `" + key + "`，但這次沒有傳——`??` 退回預設值 " + quoteDisplay(defDisp) + "，存進 `" + tname + "`。";
       } else {
         ex.en = "`$_GET['" + key + "']` looks in the URL query string for `" + key + "`, which wasn't sent, so `" + tname + "` becomes null.";
-        ex.zh = "URL 查询参数里没有 `" + key + "`，所以 `" + tname + "` 得到 null。";
+        ex.zhHans = "URL 查询参数里没有 `" + key + "`，所以 `" + tname + "` 得到 null。";
+        ex.zhHant = "URL 查詢字串裡沒有 `" + key + "`，所以 `" + tname + "` 得到 null。";
       }
     } else {
       string shownVal = quoteDisplay(Engine::toStr(v));
       if (exists) {
         ex.en = "`$_POST['" + key + "']` reads the `" + key + "` field from the submitted form body (it holds " + shownVal + "), and stores it in `" + tname + "`.";
-        ex.zh = "`$_POST['" + key + "']` 从提交的表单请求体里读出 `" + key + "` 字段（值是 " + shownVal + "），存进 `" + tname + "`。";
+        ex.zhHans = "`$_POST['" + key + "']` 从提交的表单请求体里读出 `" + key + "` 字段（值是 " + shownVal + "），存进 `" + tname + "`。";
+        ex.zhHant = "`$_POST['" + key + "']` 從送出的表單請求主體裡讀出 `" + key + "` 欄位（值是 " + shownVal + "），存進 `" + tname + "`。";
       } else if (hasDefault) {
         ex.en = "The form didn't include a `" + key + "` field, so `??` uses the default " + quoteDisplay(defDisp) + " and stores it in `" + tname + "`.";
-        ex.zh = "表单里没有 `" + key + "` 字段，`??` 使用默认值 " + quoteDisplay(defDisp) + "，存进 `" + tname + "`。";
+        ex.zhHans = "表单里没有 `" + key + "` 字段，`??` 使用默认值 " + quoteDisplay(defDisp) + "，存进 `" + tname + "`。";
+        ex.zhHant = "表單裡沒有 `" + key + "` 欄位，`??` 使用預設值 " + quoteDisplay(defDisp) + "，存進 `" + tname + "`。";
       } else {
         ex.en = "The form didn't include a `" + key + "` field, so `" + tname + "` becomes null.";
-        ex.zh = "表单里没有 `" + key + "` 字段，所以 `" + tname + "` 得到 null。";
+        ex.zhHans = "表单里没有 `" + key + "` 字段，所以 `" + tname + "` 得到 null。";
+        ex.zhHant = "表單裡沒有 `" + key + "` 欄位，所以 `" + tname + "` 得到 null。";
       }
     }
     return ex;
@@ -2676,10 +2752,12 @@ static Bi buildAssignExplain(Engine& E, int e, const Value& v) {
   string valDisp = Engine::formatValue(v);
   if (a.text == ".=") {
     ex.en = "Appends " + valDisp + " to `" + tname + "`.";
-    ex.zh = "把 " + valDisp + " 追加到 `" + tname + "` 后面。";
+    ex.zhHans = "把 " + valDisp + " 追加到 `" + tname + "` 后面。";
+    ex.zhHant = "把 " + valDisp + " 附加到 `" + tname + "` 後面。";
   } else {
     ex.en = "Stores " + valDisp + " in `" + tname + "`.";
-    ex.zh = "把 " + valDisp + " 存进 `" + tname + "`。";
+    ex.zhHans = "把 " + valDisp + " 存进 `" + tname + "`。";
+    ex.zhHant = "把 " + valDisp + " 存進 `" + tname + "`。";
   }
   return ex;
 }
@@ -2690,13 +2768,16 @@ static Bi genericExprExplain(Engine& E, int e) {
   string src = truncChars(E.P.slice(e), 60);
   if (x.kind == EK::Call) {
     b.en = "Calls `" + x.text + "()`.";
-    b.zh = "调用 `" + x.text + "()`。";
+    b.zhHans = "调用 `" + x.text + "()`。";
+    b.zhHant = "呼叫 `" + x.text + "()`。";
   } else if (x.kind == EK::Method) {
     b.en = "Runs `" + src + "`.";
-    b.zh = "执行 `" + src + "`。";
+    b.zhHans = "执行 `" + src + "`。";
+    b.zhHant = "執行 `" + src + "`。";
   } else {
     b.en = "Runs `" + src + "`.";
-    b.zh = "执行 `" + src + "`。";
+    b.zhHans = "执行 `" + src + "`。";
+    b.zhHant = "執行 `" + src + "`。";
   }
   return b;
 }
@@ -2722,7 +2803,7 @@ static void execReturn(Engine& E, int si);
 inline Value Engine::callUserFunction(int fstmt, vector<Value>& argv, int line) {
   Stmt& f = P.stmts[fstmt];
   if (scopes.size() > 24) {
-    runtimeError(line, "Too many nested function calls — stopping here.", "函数嵌套调用太深，先停在这里。");
+    runtimeError(line, "Too many nested function calls — stopping here.", "函数嵌套调用太深，先停在这里。", "函式巢狀呼叫太深，先停在這裡。");
     return vNull();
   }
   scopes.push_back({});
@@ -2764,7 +2845,7 @@ static void execExprStmt(Engine& E, int si) {
       else target = E.P.slice(t);
     }
     Bi ex = buildFilterExplain(E, (int)beforeFilters, target);
-    Bi tip = {"Clean input early, and escape again on the way out — `htmlspecialchars()` is the standard tool for output.", "输入要尽早清洗，输出前再转义一次——`htmlspecialchars()` 是输出转义的标准做法。"};
+    Bi tip = {"Clean input early, and escape again on the way out — `htmlspecialchars()` is the standard tool for output.", "输入要尽早清洗，输出前再转义一次——`htmlspecialchars()` 是输出转义的标准做法。", "輸入要盡早清理，輸出前再跳脫一次——`htmlspecialchars()` 是輸出跳脫的標準做法。"};
     finalizeStep(E, "sanitize", ex, true, tip);
     return;
   }
@@ -2775,8 +2856,8 @@ static void execExprStmt(Engine& E, int si) {
     Bi tip;
     if (matchSuperRead(E.P, E.P.exprs[e].b, sup, key)) {
       hasTip = true;
-      if (sup == "_GET") tip = {"GET data rides in the URL — visible, bookmarkable, and fine for search and filters, but never for passwords.", "GET 参数会出现在地址栏里——可以收藏、适合搜索和筛选，但千万别用来传密码。"};
-      else tip = {"POST data travels in the request body, out of the URL bar — the right place for logins and form submissions.", "POST 数据放在请求体里传输，不出现在地址栏——登录、表单提交适合用它。"};
+      if (sup == "_GET") tip = {"GET data rides in the URL — visible, bookmarkable, and fine for search and filters, but never for passwords.", "GET 参数会出现在地址栏里——可以收藏、适合搜索和筛选，但千万别用来传密码。", "GET 參數會出現在網址列裡——可以加入書籤、適合搜尋和篩選，但千萬別用來傳密碼。"};
+      else tip = {"POST data travels in the request body, out of the URL bar — the right place for logins and form submissions.", "POST 数据放在请求体里传输，不出现在地址栏——登录、表单提交适合用它。", "POST 資料放在請求主體裡傳送，不會出現在網址列——登入、表單提交適合用它。"};
     }
     finalizeStep(E, "assign", ex, hasTip, tip);
     return;
@@ -2798,8 +2879,9 @@ static void execEcho(Engine& E, int si) {
   Bi ex;
   string shown = quoteDisplay(truncChars(text, 60));
   ex.en = "`echo` writes " + shown + " into the HTTP response body. The browser receives it with a `200 OK` and renders it as the page.";
-  ex.zh = "`echo` 把 " + shown + " 写进 HTTP 响应正文。浏览器收到 `200 OK` 后，把它当作页面内容显示出来。";
-  Bi tip = {"Anything you echo goes straight to the user — escape user text with htmlspecialchars() first so it can't become HTML or JavaScript.", "echo 的内容会直接发给用户——输出用户文本前先用 htmlspecialchars() 转义，别让它变成 HTML 或 JavaScript。"};
+  ex.zhHans = "`echo` 把 " + shown + " 写进 HTTP 响应正文。浏览器收到 `200 OK` 后，把它当作页面内容显示出来。";
+  ex.zhHant = "`echo` 把 " + shown + " 寫進 HTTP 回應主體。瀏覽器收到 `200 OK` 後，把它當作頁面內容顯示出來。";
+  Bi tip = {"Anything you echo goes straight to the user — escape user text with htmlspecialchars() first so it can't become HTML or JavaScript.", "echo 的内容会直接发给用户——输出用户文本前先用 htmlspecialchars() 转义，别让它变成 HTML 或 JavaScript。", "echo 的內容會直接送給使用者——輸出使用者文字前先用 htmlspecialchars() 跳脫，別讓它變成 HTML 或 JavaScript。"};
   finalizeStep(E, "echo", ex, true, tip);
 }
 
@@ -2824,12 +2906,14 @@ static void execIf(Engine& E, int si) {
     Bi ex;
     if (!truthy) {
       ex.en = "The validation gate checks `" + condText + "` — it's false, so the gate stamps ✓ and lets the request through.";
-      ex.zh = "校验门检查 `" + condText + "`——结果是 false，校验通过，请求放行。";
+      ex.zhHans = "校验门检查 `" + condText + "`——结果是 false，校验通过，请求放行。";
+      ex.zhHant = "驗證閘門檢查 `" + condText + "`——結果是 false，驗證通過，請求放行。";
     } else {
       ex.en = "The validation gate checks `" + condText + "` — it's true, so the gate slams shut and the script takes the error path.";
-      ex.zh = "校验门检查 `" + condText + "`——结果是 true，校验不通过，校验门拦下请求，脚本走错误分支。";
+      ex.zhHans = "校验门检查 `" + condText + "`——结果是 true，校验不通过，校验门拦下请求，脚本走错误分支。";
+      ex.zhHant = "驗證閘門檢查 `" + condText + "`——結果是 true，驗證不通過，閘門攔下請求，指令碼走錯誤分支。";
     }
-    Bi tip = {"Validate at the gate: stop bad input before it reaches the database or gets echoed back.", "在门口就把关：坏数据要在进数据库、回到页面之前拦住。"};
+    Bi tip = {"Validate at the gate: stop bad input before it reaches the database or gets echoed back.", "在门口就把关：坏数据要在进数据库、回到页面之前拦住。", "在門口就把關：壞資料要在進資料庫、回到頁面之前攔住。"};
     finalizeStep(E, "guard", ex, true, tip);
     if (truthy) execStmt(E, s.b);
     else if (s.c >= 0) execStmt(E, s.c);
@@ -2838,10 +2922,12 @@ static void execIf(Engine& E, int si) {
   Bi ex;
   if (truthy) {
     ex.en = "Checks `" + condText + "` — it's true, so the matching branch runs.";
-    ex.zh = "判断 `" + condText + "`——结果为 true，执行对应的分支。";
+    ex.zhHans = "判断 `" + condText + "`——结果为 true，执行对应的分支。";
+    ex.zhHant = "判斷 `" + condText + "`——結果為 true，執行對應的分支。";
   } else {
     ex.en = "Checks `" + condText + "` — it's false, so this branch is skipped" + (s.c >= 0 ? " and the else branch runs." : ".");
-    ex.zh = "判断 `" + condText + "`——结果为 false，跳过这个分支" + (s.c >= 0 ? "，改走 else 分支。" : "。");
+    ex.zhHans = "判断 `" + condText + "`——结果为 false，跳过这个分支" + (s.c >= 0 ? "，改走 else 分支。" : "。");
+    ex.zhHant = "判斷 `" + condText + "`——結果為 false，跳過這個分支" + (s.c >= 0 ? "，改走 else 分支。" : "。");
   }
   finalizeStep(E, "branch", ex, false, Bi());
   if (truthy) execStmt(E, s.b);
@@ -2861,7 +2947,8 @@ static void execWhile(Engine& E, int si) {
     if (!truthy) {
       Bi ex;
       ex.en = "Checks `" + condText + "` — it's false, so the loop ends.";
-      ex.zh = "判断 `" + condText + "`——结果为 false，循环结束。";
+      ex.zhHans = "判断 `" + condText + "`——结果为 false，循环结束。";
+      ex.zhHant = "判斷 `" + condText + "`——結果為 false，迴圈結束。";
       finalizeStep(E, "loop", ex, false, Bi());
       return;
     }
@@ -2869,13 +2956,15 @@ static void execWhile(Engine& E, int si) {
     if (iterations > 200) {
       E.runtimeError(s.line,
         "This loop has run 200 times — stopping here so the animation stays safe. Is the condition ever going to be false?",
-        "这个循环已经跑了 200 次，为了不让演示卡住先停在这里。检查一下循环条件是不是永远不会变成 false。");
+        "这个循环已经跑了 200 次，为了不让演示卡住先停在这里。检查一下循环条件是不是永远不会变成 false。",
+        "這個迴圈已經跑了 200 次，為了不讓示範卡住先停在這裡。檢查一下迴圈條件是不是永遠不會變成 false。");
       finalizeOnSignal(E);
       return;
     }
     Bi ex;
     ex.en = "Checks `" + condText + "` — still true, so the loop body runs again (round " + std::to_string(iterations) + ").";
-    ex.zh = "判断 `" + condText + "`——仍为 true，循环体再执行一次（第 " + std::to_string(iterations) + " 轮）。";
+    ex.zhHans = "判断 `" + condText + "`——仍为 true，循环体再执行一次（第 " + std::to_string(iterations) + " 轮）。";
+    ex.zhHant = "判斷 `" + condText + "`——仍為 true，迴圈主體再執行一次（第 " + std::to_string(iterations) + " 輪）。";
     finalizeStep(E, "loop", ex, false, Bi());
     execStmt(E, s.b);
   }
@@ -2892,10 +2981,12 @@ static void execReturn(Engine& E, int si) {
   string shown = Engine::formatValue(v);
   if (s.a >= 0) {
     ex.en = "Returns " + shown + " to the code that called this function.";
-    ex.zh = "把 " + shown + " 返回给调用这个函数的代码。";
+    ex.zhHans = "把 " + shown + " 返回给调用这个函数的代码。";
+    ex.zhHant = "把 " + shown + " 傳回給呼叫這個函式的程式碼。";
   } else {
     ex.en = "Returns control to the caller (no value).";
-    ex.zh = "结束当前函数，返回调用处（没有返回值）。";
+    ex.zhHans = "结束当前函数，返回调用处（没有返回值）。";
+    ex.zhHant = "結束目前函式，回到呼叫處（沒有傳回值）。";
   }
   finalizeStep(E, "return", ex, false, Bi());
 }
@@ -2930,7 +3021,8 @@ static void runProgram(Engine& E) {
     E.emitUpdate("server", "{\"status\":\"done\",\"line\":null}");
     Bi ex;
     ex.en = "Script finished — every line ran and the response is on its way back to the browser.";
-    ex.zh = "脚本执行完毕——每一行都跑完了，响应正在返回浏览器的路上。";
+    ex.zhHans = "脚本执行完毕——每一行都跑完了，响应正在返回浏览器的路上。";
+    ex.zhHant = "指令碼執行完畢——每一行都跑完了，回應正在傳回瀏覽器的路上。";
     finalizeStep(E, "done", ex, false, Bi());
   }
 }
@@ -3202,7 +3294,7 @@ static string analyzeCode(const string& code, const string& inputsJson) {
   out += "\"parseErrors\":[";
   for (size_t i = 0; i < parser.errors.size(); ++i) {
     if (i) out += ",";
-    out += "{\"line\":" + jint(parser.errors[i].line) + ",\"message\":" + jq(parser.errors[i].message) + ",\"friendly\":" + jq(parser.errors[i].friendly) + "}";
+    out += "{\"line\":" + jint(parser.errors[i].line) + ",\"message\":" + jq(parser.errors[i].message) + ",\"friendly\":{\"en\":" + jq(parser.errors[i].en) + ",\"zhHans\":" + jq(parser.errors[i].zhHans) + ",\"zhHant\":" + jq(parser.errors[i].zhHant) + "}}";
   }
   out += "],";
 

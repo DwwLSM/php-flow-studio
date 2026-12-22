@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { EdgeLabelRenderer, getBezierPath, type EdgeProps, type EdgeTypes } from '@xyflow/react';
 import type { EdgeVisual } from '../engine/types';
+import { pick } from '../i18n';
 import { PacketContext } from './packetContext';
 
 interface DotState {
@@ -88,7 +89,8 @@ export function FlowEdge(props: EdgeProps) {
   const status = edgeData?.status || 'idle';
   const dashed = edgeData?.dashed ? ' is-dashed' : '';
   const activePacket = packets.length > 0 ? packets[packets.length - 1] : null;
-  const label = activePacket && activePacket.label ? activePacket.label : edgeData?.label || '';
+  const packetLabel = activePacket && activePacket.label ? pick(activePacket.label, ctx.lang) : '';
+  const label = packetLabel || edgeData?.label || '';
   const labelTone = activePacket && activePacket.tone ? activePacket.tone : tone;
 
   return (

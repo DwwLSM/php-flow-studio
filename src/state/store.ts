@@ -4,6 +4,7 @@ import { deriveFromResult } from '../engine/graph';
 import type { EngineDerived, GraphState } from '../engine/graph';
 import { defaultInputs, presetById, presets } from '../engine/presets';
 import type { ClientInputs, EngineResult, Language, NodeId, QueryPair } from '../engine/types';
+import { normalizeLanguage } from '../i18n';
 import type { XY } from '../engine/layout';
 
 const STORAGE_KEY = 'php-flow-studio:v1';
@@ -38,7 +39,7 @@ interface PersistedData {
   presetId?: string;
   code?: string;
   inputs?: ClientInputs;
-  language?: Language;
+  language?: string;
   liveMode?: boolean;
   speed?: number;
 }
@@ -121,7 +122,7 @@ function initialState(): AppState {
   const preset = presetById(typeof saved.presetId === 'string' ? saved.presetId : presets[0].id);
   const code = typeof saved.code === 'string' && saved.code.trim().length > 0 ? saved.code : preset.code;
   const inputs = sanitizeInputs(saved.inputs) || cloneInputs(defaultInputs);
-  const language: Language = saved.language === 'zh' ? 'zh' : 'en';
+  const language: Language = normalizeLanguage(saved.language);
   const liveMode = typeof saved.liveMode === 'boolean' ? saved.liveMode : true;
   const speed = typeof saved.speed === 'number' && (SPEEDS as readonly number[]).includes(saved.speed) ? saved.speed : 1;
   const usablePreset = presets.some((p) => p.id === preset.id) ? preset.id : presets[0].id;

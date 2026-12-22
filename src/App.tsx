@@ -4,6 +4,7 @@ import EditorPane from './components/EditorPane';
 import FlowCanvas from './components/FlowCanvas';
 import BottomDock from './components/BottomDock';
 import { BASE_STEP_MS, useAppStore } from './state/store';
+import { tr } from './i18n';
 
 function useDebouncedRecompute() {
   const code = useAppStore((s) => s.code);
@@ -38,9 +39,18 @@ function usePlaybackClock() {
   }, [playing, cursor, speed, stepCount]);
 }
 
+function useDocumentLanguage() {
+  const language = useAppStore((s) => s.language);
+  useEffect(() => {
+    document.documentElement.lang = language === 'zh-Hant' ? 'zh-Hant' : language === 'zh-Hans' ? 'zh-Hans' : 'en';
+    document.title = tr(language, 'docTitle');
+  }, [language]);
+}
+
 export default function App() {
   useDebouncedRecompute();
   usePlaybackClock();
+  useDocumentLanguage();
 
   return (
     <div className="app">

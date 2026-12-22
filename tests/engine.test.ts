@@ -160,7 +160,8 @@ describe('presets', () => {
     for (const s of res.trace.steps) {
       expect(s.line).toBeGreaterThan(0);
       expect(s.explain.en.length).toBeGreaterThan(12);
-      expect(s.explain.zh.length).toBeGreaterThan(6);
+      expect(s.explain.zhHans.length).toBeGreaterThan(6);
+      expect(s.explain.zhHant.length).toBeGreaterThan(6);
       expect(Array.isArray(s.actions)).toBe(true);
       expect(s.writes).toBeTruthy();
     }
@@ -312,7 +313,7 @@ describe('tolerant parser (live typing)', () => {
     const mysql = res.preview.nodes.find((n) => n.id === 'mysql')!.data as NodeData & { status: string };
     expect(mysql.status).toBe('idle');
     expect(res.parseErrors.length).toBeGreaterThan(0);
-    const hints = res.parseErrors.map((e) => e.friendly).join(' ');
+    const hints = res.parseErrors.map((e) => e.friendly.en).join(' ');
     expect(hints).toContain(')');
   });
 
@@ -337,7 +338,7 @@ describe('tolerant parser (live typing)', () => {
   it('unsupported constructs produce friendly hints without crashing', () => {
     const res = run("<?php\nforeach ($_POST as $k => $v) { echo $v; }\necho 'end';");
     expect(res.parseErrors.length).toBeGreaterThan(0);
-    expect(res.parseErrors[0].friendly).toContain('foreach');
+    expect(res.parseErrors[0].friendly.en).toContain('foreach');
     const { steps, final } = afterAll(res);
     expect(steps[steps.length - 1].kind).toBe('done');
     const response = final.nodes.response as NodeData & { lines: string[] };
@@ -346,7 +347,7 @@ describe('tolerant parser (live typing)', () => {
 
   it('unterminated strings produce a friendly hint and a string literal', () => {
     const res = run('<?php\necho "hello');
-    expect(res.parseErrors.some((e) => e.friendly.includes('closing quote'))).toBe(true);
+    expect(res.parseErrors.some((e) => e.friendly.en.includes('closing quote'))).toBe(true);
   });
 
   it('garbage input returns an empty, valid result', () => {
@@ -395,9 +396,10 @@ describe('language features', () => {
     const res = run("<?php\necho 'hi';\nsession_start();");
     const { steps } = afterAll(res);
     const sessionStep = findStep(steps, 'session')!;
-    const toast = sessionStep.actions.find((a) => a.type === 'toast') as { title: string } | undefined;
+    const toast = sessionStep.actions.find((a) => a.type === 'toast') as { title: { en: string; zhHans: string; zhHant: string } } | undefined;
     expect(toast).toBeTruthy();
-    expect(toast!.title).toContain('Headers already sent');
+    expect(toast!.title.en).toContain('Headers already sent');
+    expect(toast!.title.zhHant).toContain('標頭已傳送');
   });
 
   it('rejects writing to $_SESSION before session_start with a friendly error', () => {
@@ -406,5 +408,54 @@ describe('language features', () => {
     const last = steps[steps.length - 1];
     expect(last.kind).toBe('error');
     expect(last.explain.en).toContain('session_start');
+  });
+});
+
+
+describe('trilingual engine copy', () => {
+  it('explanations and tips carry natural Traditional Chinese terminology', () => {
+    const res = run(preset('full-flow').code);
+    const steps = res.trace.steps;
+    const connect = steps.find((s) => s.kind === 'connect')!;
+    expect(connect.explain.zhHant).toContain('資料庫');
+    expect(connect.explain.zhHant).toContain('伺服器');
+    expect(connect.explain.zhHant).not.toContain('数据库');
+    const prepare = steps.find((s) => s.kind === 'prepare')!;
+    expect(prepare.explain.zhHant).toContain('預處理');
+    expect(prepare.explain.zhHant).toContain('佔位符');
+    const guard = steps.find((s) => s.kind === 'guard')!;
+    expect(guard.explain.zhHant).toContain('驗證閘門');
+    expect(guard.tip?.zhHant).toBeTruthy();
+    for (const s of steps) {
+      expect(s.explain.en.length).toBeGreaterThan(10);
+      expect(s.explain.zhHans.length).toBeGreaterThan(6);
+      expect(s.explain.zhHant.length).toBeGreaterThan(6);
+      expect(s.explain.zhHant).not.toBe(s.explain.zhHans);
+      if (s.tip) {
+        expect(s.tip.en.length).toBeGreaterThan(5);
+        expect(s.tip.zhHans.length).toBeGreaterThan(4);
+        expect(s.tip.zhHant.length).toBeGreaterThan(4);
+      }
+    }
+  });
+
+  it('parse hints, toasts and packet labels are trilingual', () => {
+    const incomplete = run("<?php\n$conn = new mysqli(");
+    expect(incomplete.parseErrors.length).toBeGreaterThan(0);
+    const f = incomplete.parseErrors[0].friendly;
+    expect(f.en.length).toBeGreaterThan(4);
+    expect(f.zhHans.length).toBeGreaterThan(4);
+    expect(f.zhHant.length).toBeGreaterThan(4);
+    expect(f.zhHant).not.toBe(f.zhHans);
+
+    const res = run(preset('full-flow').code);
+    const actions = res.trace.steps.flatMap((s) => s.actions);
+    const toast = actions.find((a) => a.type === 'toast') as { title: { en: string; zhHans: string; zhHant: string }; detail: { en: string; zhHans: string; zhHant: string } };
+    expect(toast.title.zhHant).toBeTruthy();
+    expect(toast.title.zhHant).not.toBe(toast.title.zhHans);
+    expect(toast.detail.zhHant).toBeTruthy();
+    const packet = actions.find((a) => a.type === 'packet' && a.label && a.label.en === 'SQL template') as { label: { en: string; zhHans: string; zhHant: string } };
+    expect(packet).toBeTruthy();
+    expect(packet.label.zhHant).toBe('SQL 範本');
   });
 });

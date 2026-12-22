@@ -50,15 +50,15 @@ def step_text(page):
     return page.locator(".step-count").inner_text()
 
 
-def click_preset(page, title):
+def click_preset(page, preset_id):
     page.locator(".preset-btn").click()
     page.wait_for_timeout(150)
-    page.locator(".preset-item", has_text=title).click()
+    page.locator('.preset-item[data-preset="' + preset_id + '"]').click()
     page.wait_for_timeout(850)
 
 
 def open_drawer(page):
-    btn = page.locator(".topbar-actions .btn", has_text="Client inputs")
+    btn = page.locator('[data-act="inputs"]')
     if btn.get_attribute("aria-expanded") != "true":
         btn.click()
         page.wait_for_timeout(250)
@@ -71,7 +71,7 @@ def close_drawer(page):
 
 
 def run_to_end(page, timeout=25000):
-    page.locator(".tbtn--run").click()
+    page.locator('[data-act="run"]').click()
     page.wait_for_function(
         "() => { const t = document.querySelector('.stage-state')?.innerText || ''; return t.startsWith('complete') || t.startsWith('halted'); }",
         timeout=timeout,
@@ -80,16 +80,51 @@ def run_to_end(page, timeout=25000):
 
 
 def reset_playback(page):
-    page.locator('.tbtn[aria-label="Reset"]').click()
-    page.wait_for_timeout(200)
+    btn = page.locator('[data-act="reset"]')
+    if btn.is_enabled():
+        btn.click()
+        page.wait_for_timeout(200)
 
 
-def toggle_flag(page, label):
+def toggle_flag(page, flag):
     open_drawer(page)
-    btn = page.locator(".edge-toggle", has_text=label)
-    btn.click()
+    page.locator('.edge-toggle[data-flag="' + flag + '"]').click()
     page.wait_for_timeout(350)
     close_drawer(page)
+
+
+def pick_lang(page, lang):
+    page.locator('.lang-switch button[data-lang="' + lang + '"]').click()
+    page.wait_for_timeout(260)
+
+
+def geom(page):
+    return page.evaluate(
+        """() => {
+          const r = (el) => { const b = el.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; };
+          const pick = (sel) => { const el = document.querySelector(sel); return el ? r(el) : null; };
+          const nodes = {};
+          document.querySelectorAll('.react-flow__node').forEach(n => { nodes[n.getAttribute('data-id')] = r(n); });
+          return { topbar: pick('.topbar'), brand: pick('.brand'), preset: pick('.preset-picker'), inputs: pick('.btn--inputs'),
+                   layout: pick('.btn--layout'), lang: pick('.lang-switch'), editor: pick('.editor-pane'), stage: pick('.stage-pane'),
+                   dock: pick('.dock'), explainer: pick('.explainer'), nodes };
+        }"""
+    )
+
+
+def max_delta(a, b):
+    worst = 0.0
+    for k in a:
+        if k == "nodes":
+            if set(a["nodes"]) != set(b["nodes"]):
+                return 999.0
+            for nid in a["nodes"]:
+                worst = max(worst, max(abs(x - y) for x, y in zip(a["nodes"][nid], b["nodes"][nid])))
+        elif a[k] or b[k]:
+            if (a[k] is None) != (b[k] is None):
+                return 999.0
+            worst = max(worst, max(abs(x - y) for x, y in zip(a[k], b[k])))
+    return worst
 
 
 with sync_playwright() as p:
@@ -112,16 +147,17 @@ with sync_playwright() as p:
     badge = page.locator(".engine-badge").inner_text()
     check("A3 wasm engine badge", "C++→Wasm" in badge and "ms" in badge, badge)
     check("A4 editor shows PHP", "$_GET['action']" in page.locator(".cm-content").inner_text())
+    check("A5 trilingual switcher visible", page.locator(".lang-switch button").count() == 3 and page.locator(".lang-switch button[data-lang='en']").get_attribute("class") == "is-on")
 
     # ---------- B. full preset ----------
-    click_preset(page, "Full End-to-End Flow")
+    click_preset(page, "full-flow")
     ids = node_ids(page)
     check("B1 full preview has 8 actors", ids == ["browser", "filter", "gate", "mysql", "response", "server", "session", "sql"], ids)
     check("B2 preview state", "8 actors ready" in page.locator(".stage-state").inner_text(), page.locator(".stage-state").inner_text())
     shot(page, "01-full-preview")
 
     page.locator(".speed-btn", has_text="2×").click()
-    page.locator(".tbtn--run").click()
+    page.locator('[data-act="run"]').click()
     page.wait_for_timeout(120)
     check("B3 run moves to step 1", "Step 1 / 18" in step_text(page), step_text(page))
     wait_state(page, "complete", timeout=25000)
@@ -144,31 +180,27 @@ with sync_playwright() as p:
     check("B16 active line follows execution", page.locator(".cm-line.exec-line").count() == 1 and "close" in page.locator(".cm-line.exec-line").inner_text())
     shot(page, "02-full-end")
 
-    # step back: 3 steps -> Step 15/18 (echo step, statement/connection still open)
     for _ in range(3):
-        page.locator('.tbtn[aria-label="Step back"]').click()
+        page.locator('[data-act="back"]').click()
         page.wait_for_timeout(80)
     check("B17 step back 3 -> step 15", "Step 15 / 18" in step_text(page), step_text(page))
     check("B18 sql still executed", "executed" in page.locator(".actor--sql .chip").inner_text().lower(), page.locator(".actor--sql .chip").inner_text())
     check("B19 mysql still connected", "connected" in page.locator(".actor--mysql .chip").inner_text().lower())
     check("B20 state paused", page.locator(".stage-state").inner_text().startswith("paused"), page.locator(".stage-state").inner_text())
-    # step back 5 more -> Step 10/18 (guard after connect, no sql/response yet)
     for _ in range(5):
-        page.locator('.tbtn[aria-label="Step back"]').click()
+        page.locator('[data-act="back"]').click()
         page.wait_for_timeout(60)
     check("B21 step back 8 -> step 10", "Step 10 / 18" in step_text(page), step_text(page))
     check("B22 sql actor removed again", page.locator('.react-flow__node[data-id="sql"]').count() == 0)
     check("B23 response actor removed again", page.locator('.react-flow__node[data-id="response"]').count() == 0)
     check("B24 mysql rows zero before execute", page.locator(".actor--mysql .db-row:not(.db-row--head)").count() == 0)
     check("B25 mysql connected at connect step", "connected" in page.locator(".actor--mysql .chip").inner_text().lower())
-    # reset -> preview again
     reset_playback(page)
     wait_state(page, "preview")
     check("B26 reset returns to preview", node_ids(page) == ["browser", "filter", "gate", "mysql", "response", "server", "session", "sql"], node_ids(page))
     check("B27 reset explainer idle", "Press Run" in page.locator(".explain-text").inner_text())
 
-    # step forward from preview
-    page.locator('.tbtn[aria-label="Step forward"]').click()
+    page.locator('[data-act="forward"]').click()
     page.wait_for_timeout(150)
     check("B28 step forward starts at step 1", "Step 1 / 18" in step_text(page), step_text(page))
     check("B29 explainer shows SESSION", "SESSION" in page.locator(".explainer-kicker").inner_text())
@@ -176,7 +208,7 @@ with sync_playwright() as p:
     reset_playback(page)
 
     # ---------- C. wrong DB password ----------
-    toggle_flag(page, "Wrong DB password")
+    toggle_flag(page, "wrongDbPassword")
     page.locator(".speed-btn", has_text="2×").click()
     run_to_end(page, timeout=20000)
     check("C1 halted after 12 steps", page.locator(".stage-state").inner_text() == "halted · 12 steps", page.locator(".stage-state").inner_text())
@@ -192,10 +224,10 @@ with sync_playwright() as p:
     check("C9 explainer is STOP", "STOP" in page.locator(".explainer-kicker").inner_text(), page.locator(".explainer-kicker").inner_text())
     shot(page, "03-wrong-db-password")
     reset_playback(page)
-    toggle_flag(page, "Wrong DB password")
+    toggle_flag(page, "wrongDbPassword")
 
     # ---------- D. empty username ----------
-    toggle_flag(page, "Empty username")
+    toggle_flag(page, "emptyUsername")
     run_to_end(page, timeout=20000)
     check("D1 halted after 6 steps", page.locator(".stage-state").inner_text() == "halted · 6 steps", page.locator(".stage-state").inner_text())
     check("D2 gate blocked", "blocked" in page.locator(".actor--gate .chip").inner_text().lower())
@@ -207,10 +239,10 @@ with sync_playwright() as p:
     check("D7 explainer says STOP", "STOP" in page.locator(".explainer-kicker").inner_text())
     shot(page, "04-empty-username")
     reset_playback(page)
-    toggle_flag(page, "Empty username")
+    toggle_flag(page, "emptyUsername")
 
     # ---------- E. injection stays data (prepared statement) ----------
-    click_preset(page, "Prepared Statement Shield")
+    click_preset(page, "prepared-shield")
     open_drawer(page)
     post_group = page.locator(".input-group", has_text="$_POST")
     rows = post_group.locator(".pair-row")
@@ -218,8 +250,7 @@ with sync_playwright() as p:
     for i in range(rows.count()):
         key_input = rows.nth(i).locator(".pair-key")
         if key_input.input_value() == "user":
-            val = rows.nth(i).locator(".pair-val")
-            val.fill("' OR 1=1 --")
+            rows.nth(i).locator(".pair-val").fill("' OR 1=1 --")
             filled = True
             break
     check("E1 edited POST user field", filled)
@@ -233,18 +264,9 @@ with sync_playwright() as p:
     slot_text = page.locator(".actor--sql .sql-slot.is-filled").first.inner_text()
     check("E5 bound capsule shows raw payload", "OR 1=1" in slot_text, slot_text)
     shot(page, "05-injection-stays-data")
-    # restore user input value for later
-    open_drawer(page)
-    rows = page.locator(".input-group", has_text="$_POST").locator(".pair-row")
-    for i in range(rows.count()):
-        if rows.nth(i).locator(".pair-key").input_value() == "user":
-            rows.nth(i).locator(".pair-val").fill("  Alice  ")
-            break
-    page.wait_for_timeout(350)
-    close_drawer(page)
 
     # ---------- F. live typing resilience ----------
-    click_preset(page, "GET & POST Basics")
+    click_preset(page, "get-post")
     page.locator(".cm-content").click()
     page.keyboard.press("Control+End")
     page.keyboard.type("\n$conn = new mysqli(")
@@ -257,17 +279,15 @@ with sync_playwright() as p:
     page.wait_for_timeout(650)
     check("F4 hints clear after completing the call", page.locator(".hints").count() == 0, page.locator(".hints").inner_text() if page.locator(".hints").count() else "")
     check("F5 mysql actor remains", page.locator('.react-flow__node[data-id="mysql"]').count() == 1)
-    # now make a deliberate syntax error
     page.keyboard.press("Control+End")
     page.keyboard.type("\n$broken = ;")
     page.wait_for_timeout(500)
     check("F6 syntax error surfaces a friendly hint", page.locator(".hints").count() == 1 and page.locator(".hints").inner_text().startswith("Line"), page.locator(".hints").inner_text() if page.locator(".hints").count() else "no hints")
     shot(page, "06-syntax-hint")
-    # clean up by restoring preset
-    click_preset(page, "GET & POST Basics")
+    click_preset(page, "get-post")
 
     # ---------- G. bidirectional linking ----------
-    click_preset(page, "Full End-to-End Flow")
+    click_preset(page, "full-flow")
     line = page.locator(".cm-line", has_text="new mysqli").first
     line.hover()
     page.wait_for_timeout(250)
@@ -300,55 +320,97 @@ with sync_playwright() as p:
     check("H1 dragging moves the node", before_tf != after_tf, before_tf + " -> " + after_tf)
     dragged_tf = after_tf
     for _ in range(10):
-        page.locator('.tbtn[aria-label="Step forward"]').click()
+        page.locator('[data-act="forward"]').click()
         page.wait_for_timeout(40)
     page.wait_for_timeout(200)
-    check("H2 dragged position survives stepping", node_ids(page) and page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform") == dragged_tf, page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform"))
+    check("H2 dragged position survives stepping", page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform") == dragged_tf)
     reset_playback(page)
     page.wait_for_timeout(300)
     check("H3 dragged position survives reset", page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform") == dragged_tf)
-    page.locator(".topbar-actions .btn", has_text="Auto-layout").click()
+    page.locator('[data-act="layout"]').click()
     page.wait_for_timeout(900)
     laid_tf = page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform")
     check("H4 auto-layout restores default position", laid_tf != dragged_tf and "610px" in laid_tf.replace(" ", ""), laid_tf)
     shot(page, "08-after-autolayout")
 
-    # ---------- I. speed scaling ----------
-    click_preset(page, "MySQLi Connect & Insert")
+    # ---------- J. trilingual switcher & zero layout shift ----------
+    click_preset(page, "full-flow")
+    page.wait_for_timeout(500)
+    pick_lang(page, "en")
+    g_en = geom(page)
+    code_en = page.locator(".cm-content").inner_text()
+
+    pick_lang(page, "zh-Hans")
+    g_hans = geom(page)
+    check("J1 简: header copy localizes", "客户端输入" in page.locator('[data-act="inputs"]').inner_text() and "自动排版" in page.locator('[data-act="layout"]').inner_text(), page.locator('[data-act="inputs"]').inner_text())
+    check("J2 简: preset + actor labels localized", "完整端到端流程" in page.locator(".preset-title").first.inner_text() and page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "浏览器")
+    check("J3 简: dock + stage localized", "运行" in page.locator('[data-act="run"]').inner_text() and "可视化舞台" in page.locator(".stage-name").inner_text() and "预览" in page.locator(".stage-state").inner_text())
+    check("J4 简: PHP code unchanged", page.locator(".cm-content").inner_text() == code_en)
+
+    pick_lang(page, "zh-Hant")
+    g_hant = geom(page)
+    check("J5 繁: header copy localizes", "用戶端輸入" in page.locator('[data-act="inputs"]').inner_text() and "自動排版" in page.locator('[data-act="layout"]').inner_text())
+    check("J6 繁: actor terms use Traditional wording", page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "瀏覽器" and page.locator('.react-flow__node[data-id="mysql"] .actor-kicker').inner_text() == "資料庫" and page.locator('.react-flow__node[data-id="server"] .actor-title').inner_text() == "PHP 伺服器")
+    check("J7 繁: explainer copy localizes", "按「執行」" in page.locator(".explain-text").inner_text() and "指令碼" in page.locator(".explain-text").inner_text(), page.locator(".explain-text").inner_text()[:100])
+    for _ in range(10):
+        page.locator('[data-act="forward"]').click()
+        page.wait_for_timeout(25)
+    page.wait_for_timeout(180)
+    jt = page.locator(".explain-text").inner_text()
+    check("J8 繁: natural tech terms in explanation", "資料庫" in jt and "伺服器" in jt, jt[:120])
+    check("J9 繁: TTL text localized", "1 小時" in page.locator(".actor--browser .cookie-list").inner_text(), page.locator(".actor--browser .cookie-list").inner_text())
+    shot(page, "09-zh-hant-connect")
+    reset_playback(page)
+    page.wait_for_timeout(250)
+
+    pick_lang(page, "en")
+    check("J10 EN: interface restores", "Client inputs" in page.locator('[data-act="inputs"]').inner_text() and page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "Browser")
+    d1 = max_delta(g_en, g_hans)
+    d2 = max_delta(g_en, g_hant)
+    check("J11 zero layout shift EN ↔ 简", d1 <= 0.6, round(d1, 2))
+    check("J12 zero layout shift EN ↔ 繁", d2 <= 0.6, round(d2, 2))
+    row = page.evaluate(
+        """() => { const bar = document.querySelector('.topbar'); const kids = [...bar.children].map(c => c.getBoundingClientRect()); const mid = kids.map(k => Math.round((k.y + k.height/2)*10)/10); return {h: Math.round(bar.getBoundingClientRect().height*10)/10, mid, overflow: bar.scrollWidth - bar.clientWidth}; }"""
+    )
+    check("J13 top bar stays single-row", row["h"] <= 62.5 and len(set(row["mid"])) <= 2 and row["overflow"] <= 1, row)
+
+    pick_lang(page, "zh-Hant")
+    page.wait_for_timeout(200)
+    page.reload(wait_until="networkidle")
+    page.wait_for_timeout(1100)
+    check("J14 zh-Hant persists after reload", "is-on" in (page.locator('.lang-switch button[data-lang="zh-Hant"]').get_attribute("class") or "") and page.evaluate("document.documentElement.lang") == "zh-Hant")
+    check("J15 persisted language drives UI copy", page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "瀏覽器")
+
+    page.evaluate(
+        """() => { const k = 'php-flow-studio:v1'; const d = JSON.parse(localStorage.getItem(k) || '{}'); d.language = 'zh'; localStorage.setItem(k, JSON.stringify(d)); }"""
+    )
+    page.reload(wait_until="networkidle")
+    page.wait_for_timeout(1100)
+    check("J16 legacy 'zh' maps to 简", "is-on" in (page.locator('.lang-switch button[data-lang="zh-Hans"]').get_attribute("class") or "") and page.evaluate("document.documentElement.lang") == "zh-Hans")
+    check("J17 legacy mapping shows Simplified copy", page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "浏览器")
+    shot(page, "09b-zh-hans-legacy")
+    pick_lang(page, "en")
+
+    # ---------- I. speed scaling (on the full-flow preset) ----------
+    click_preset(page, "mysqli-insert")
     page.locator(".speed-btn", has_text="0.25×").click()
     t0 = time.time()
-    page.locator(".tbtn--run").click()
+    page.locator('[data-act="run"]').click()
     page.wait_for_function("() => (document.querySelector('.step-count')?.innerText || '').includes('Step 2 /')", timeout=8000)
     dt_slow = time.time() - t0
     check("I1 0.25× slows the first step to ~3.6s", 2.8 <= dt_slow <= 5.2, round(dt_slow, 2))
-    page.locator(".tbtn--run").click()  # pause
+    page.locator('[data-act="run"]').click()  # pause
     page.wait_for_timeout(150)
     check("I2 pause freezes at step 2", "Step 2 /" in step_text(page), step_text(page))
     page.locator(".speed-btn", has_text="2×").click()
     t1 = time.time()
-    page.locator(".tbtn--run").click()  # resume
+    page.locator('[data-act="run"]').click()  # resume
     page.wait_for_function("() => (document.querySelector('.step-count')?.innerText || '').includes('Step 3 /')", timeout=4000)
     dt_fast = time.time() - t1
     check("I3 2× resumes quickly (~0.45s)", 0.25 <= dt_fast <= 1.4, round(dt_fast, 2))
-    page.locator(".tbtn--run").click()  # pause
+    page.locator('[data-act="run"]').click()  # pause
     reset_playback(page)
     page.locator(".speed-btn", has_text="1×").click()
-
-    # ---------- J. language toggle ----------
-    click_preset(page, "Full End-to-End Flow")
-    page.locator(".lang-toggle button", has_text="中文").click()
-    page.locator('.tbtn[aria-label="Step forward"]').click()
-    page.wait_for_timeout(200)
-    zh_text = page.locator(".explain-text").inner_text()
-    zh_tip = page.locator(".tip-text").inner_text() if page.locator(".tip-text").count() else ""
-    check("J1 Chinese explanation", "会话" in zh_text and "session_start" in zh_text, zh_text[:120])
-    check("J2 Chinese tip", "session_start()" in zh_tip, zh_tip[:120])
-    shot(page, "09-zh-step1")
-    page.locator(".lang-toggle button", has_text="EN").click()
-    page.wait_for_timeout(200)
-    en_text = page.locator(".explain-text").inner_text()
-    check("J3 English explanation", "session" in en_text.lower() and "中文" not in en_text, en_text[:120])
-    reset_playback(page)
 
     # ---------- K. live-as-you-type toggle off ----------
     toggle = page.locator(".live-toggle input[type=checkbox]")
@@ -358,7 +420,7 @@ with sync_playwright() as p:
     check("K2 live off hint visible", page.locator(".stage-hint").count() == 1)
     toggle.check(force=True)
     page.wait_for_timeout(500)
-    check("K3 live on restores preview", len(node_ids(page)) == 8, node_ids(page))
+    check("K3 live on restores preview", len(node_ids(page)) == 5, node_ids(page))
 
     # ---------- L. responsive ----------
     page.set_viewport_size({"width": 1024, "height": 768})
@@ -371,7 +433,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(600)
     overflow2 = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
     check("L3 no horizontal overflow at 390", overflow2 <= 1, overflow2)
-    check("L4 mobile shows editor + dock", page.locator(".cm-content").is_visible() and page.locator(".tbtn--run").is_visible())
+    check("L4 mobile shows editor + dock", page.locator(".cm-content").is_visible() and page.locator('[data-act="run"]').is_visible())
     shot(page, "11-mobile-390")
     page.set_viewport_size({"width": 1440, "height": 900})
     page.wait_for_timeout(400)

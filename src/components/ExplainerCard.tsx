@@ -1,27 +1,5 @@
 import { useAppStore } from '../state/store';
-import { IconLightbulb, IconSparkles } from './Icons';
-
-const KIND_LABEL: Record<string, string> = {
-  assign: 'ASSIGNMENT',
-  sanitize: 'CLEAN INPUT',
-  guard: 'VALIDATION GATE',
-  branch: 'BRANCH',
-  loop: 'LOOP',
-  die: 'STOP',
-  echo: 'RESPONSE',
-  connect: 'MYSQL CONNECT',
-  prepare: 'PREPARE',
-  bind: 'BIND PARAM',
-  execute: 'EXECUTE',
-  query: 'QUERY',
-  session: 'SESSION',
-  cookie: 'COOKIE',
-  close: 'CLOSE',
-  return: 'FUNCTION RETURN',
-  done: 'FINISHED',
-  error: 'ERROR',
-  exprstmt: 'STATEMENT',
-};
+import { KIND_LABEL, lineLabel, pick, tr } from '../i18n';
 
 const TICK = String.fromCharCode(96);
 
@@ -47,33 +25,30 @@ export default function ExplainerCard() {
   const steps = useAppStore((s) => s.result.trace.steps);
   const parseErrors = useAppStore((s) => s.result.parseErrors);
   const language = useAppStore((s) => s.language);
-  const setLanguage = useAppStore((s) => s.setLanguage);
 
   const step = cursor >= 0 && cursor < steps.length ? steps[cursor] : null;
-  let eyebrow = 'READY WHEN YOU ARE';
+  let eyebrow = tr(language, 'exReady');
   let text = '';
   let tip: string | null = null;
   let badge: string | null = null;
   let tone = 'idle';
 
   if (step) {
-    eyebrow = KIND_LABEL[step.kind] || 'STEP';
-    text = step.explain[language];
-    tip = step.tip ? step.tip[language] : null;
-    badge = step.kind === 'done' ? 'Finished' : 'Line ' + step.line;
+    const kindBi = KIND_LABEL[step.kind];
+    eyebrow = kindBi ? pick(kindBi, language) : 'STEP';
+    text = pick(step.explain, language);
+    tip = step.tip ? pick(step.tip, language) : null;
+    badge = step.kind === 'done' ? tr(language, 'exFinished') : lineLabel(language, step.line);
     tone = step.kind === 'error' || step.kind === 'die' ? 'warn' : step.kind === 'done' ? 'done' : 'active';
   } else if (parseErrors.length > 0) {
-    eyebrow = 'SYNTAX HINT';
-    text = parseErrors[0].friendly + ' (line ' + parseErrors[0].line + ')';
-    badge = 'Line ' + parseErrors[0].line;
+    eyebrow = tr(language, 'exSyntaxHint');
+    const suffix = language === 'en' ? ' (line ' + parseErrors[0].line + ')' : '（第 ' + parseErrors[0].line + ' 行）';
+    text = pick(parseErrors[0].friendly, language) + suffix;
+    badge = lineLabel(language, parseErrors[0].line);
     tone = 'hint';
-  } else if (language === 'zh') {
-    text = '按 Run 逐行播放这段 PHP 脚本。输入代码时，右侧舞台会先预览会出场的角色——把它们拖来拖去，搭出你自己的心智模型。';
-    tip = '小提示：展开 Client inputs，改一改 URL 参数或表单字段，Browser 节点和请求数据会立刻跟着变。';
   } else {
-    text =
-      'Press Run to watch this PHP script run line by line. While you type, the stage previews the actors your code will use — drag them around to build your own mental model.';
-    tip = 'Tip: open Client inputs and tweak the URL query or form fields — the Browser actor and its payload update instantly.';
+    text = tr(language, 'exIdleText');
+    tip = tr(language, 'exIdleTip');
   }
 
   return (
@@ -81,7 +56,7 @@ export default function ExplainerCard() {
       <div className="explainer-main">
         <div className="explainer-kicker">
           <span className="explainer-icon">
-            <IconSparkles size={13} />
+            <SparkIcon />
           </span>
           <span className="eyebrow">{eyebrow}</span>
           {badge ? <span className="line-badge">{badge}</span> : null}
@@ -92,8 +67,8 @@ export default function ExplainerCard() {
         {tip ? (
           <p className="tip-line">
             <span className="tip-tag">
-              <IconLightbulb size={12} />
-              {language === 'zh' ? '小提示' : 'TIP'}
+              <TipIcon />
+              {tr(language, 'tipTag')}
             </span>
             <span className="tip-text">
               <RichText text={tip} />
@@ -101,16 +76,25 @@ export default function ExplainerCard() {
           </p>
         ) : null}
       </div>
-      <div className="explainer-side">
-        <div className="lang-toggle" role="group" aria-label="Explanation language">
-          <button type="button" className={language === 'en' ? 'is-on' : ''} onClick={() => setLanguage('en')} aria-pressed={language === 'en'}>
-            EN
-          </button>
-          <button type="button" className={language === 'zh' ? 'is-on' : ''} onClick={() => setLanguage('zh')} aria-pressed={language === 'zh'}>
-            中文
-          </button>
-        </div>
-      </div>
     </div>
+  );
+}
+
+function SparkIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" />
+      <path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" />
+    </svg>
+  );
+}
+
+function TipIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M9 18h6" />
+      <path d="M10 21h4" />
+      <path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3Z" />
+    </svg>
   );
 }

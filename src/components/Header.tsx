@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../state/store';
 import { presets } from '../engine/presets';
+import { LANGS, presetText, tr } from '../i18n';
 import { IconChevronDown, IconLayout, IconLogo, IconSliders } from './Icons';
 
 export default function Header() {
@@ -10,11 +11,14 @@ export default function Header() {
   const setInputsOpen = useAppStore((s) => s.setInputsOpen);
   const resetLayout = useAppStore((s) => s.resetLayout);
   const inputs = useAppStore((s) => s.inputs);
+  const language = useAppStore((s) => s.language);
+  const setLanguage = useAppStore((s) => s.setLanguage);
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const current = presets.find((p) => p.id === presetId) || presets[0];
   const currentIndex = Math.max(0, presets.findIndex((p) => p.id === current.id));
+  const curText = presetText(current.id, language);
 
   useEffect(() => {
     if (!open) return;
@@ -42,7 +46,7 @@ export default function Header() {
         </div>
         <div className="brand-text">
           <div className="brand-name">PHP Flow Studio</div>
-          <div className="brand-sub">code → motion sandbox</div>
+          <div className="brand-sub">{tr(language, 'brandSub')}</div>
         </div>
       </div>
 
@@ -56,32 +60,36 @@ export default function Header() {
         >
           <span className="preset-num">{String(currentIndex + 1).padStart(2, '0')}</span>
           <span className="preset-copy">
-            <span className="preset-title">{current.title}</span>
-            <span className="preset-sub">{current.subtitle}</span>
+            <span className="preset-title">{curText.title}</span>
+            <span className="preset-sub">{curText.subtitle}</span>
           </span>
           <IconChevronDown size={16} />
         </button>
         {open ? (
-          <div className="preset-menu" role="listbox" aria-label="Examples">
-            {presets.map((p, i) => (
-              <button
-                type="button"
-                key={p.id}
-                role="option"
-                aria-selected={p.id === current.id}
-                className={'preset-item' + (p.id === current.id ? ' is-active' : '')}
-                onClick={() => {
-                  selectPreset(p.id);
-                  setOpen(false);
-                }}
-              >
-                <span className="preset-num">{String(i + 1).padStart(2, '0')}</span>
-                <span className="preset-copy">
-                  <span className="preset-title">{p.title}</span>
-                  <span className="preset-sub">{p.subtitle}</span>
-                </span>
-              </button>
-            ))}
+          <div className="preset-menu" role="listbox" aria-label={tr(language, 'presetMenuAria')}>
+            {presets.map((p, i) => {
+              const text = presetText(p.id, language);
+              return (
+                <button
+                  type="button"
+                  key={p.id}
+                  role="option"
+                  data-preset={p.id}
+                  aria-selected={p.id === current.id}
+                  className={'preset-item' + (p.id === current.id ? ' is-active' : '')}
+                  onClick={() => {
+                    selectPreset(p.id);
+                    setOpen(false);
+                  }}
+                >
+                  <span className="preset-num">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="preset-copy">
+                    <span className="preset-title">{text.title}</span>
+                    <span className="preset-sub">{text.subtitle}</span>
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : null}
       </div>
@@ -89,18 +97,34 @@ export default function Header() {
       <div className="topbar-actions">
         <button
           type="button"
-          className={'btn' + (inputsOpen ? ' is-on' : '')}
+          className={'btn btn--inputs' + (inputsOpen ? ' is-on' : '')}
+          data-act="inputs"
           onClick={() => setInputsOpen(!inputsOpen)}
           aria-expanded={inputsOpen}
         >
           <IconSliders size={16} />
-          Client inputs
+          <span className="btn-label">{tr(language, 'clientInputs')}</span>
           <span className="count-pill">{paramCount}</span>
         </button>
-        <button type="button" className="btn" onClick={resetLayout}>
+        <button type="button" className="btn btn--layout" data-act="layout" onClick={resetLayout}>
           <IconLayout size={16} />
-          Auto-layout
+          <span className="btn-label">{tr(language, 'autoLayout')}</span>
         </button>
+        <div className="lang-switch" role="group" aria-label={tr(language, 'langAria')}>
+          {LANGS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-lang={opt.id}
+              className={language === opt.id ? 'is-on' : ''}
+              onClick={() => setLanguage(opt.id)}
+              aria-pressed={language === opt.id}
+              title={opt.label}
+            >
+              {opt.short}
+            </button>
+          ))}
+        </div>
       </div>
     </header>
   );

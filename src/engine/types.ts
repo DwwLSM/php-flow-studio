@@ -64,15 +64,15 @@ export interface EdgeVisual {
 export interface PacketAction {
   type: 'packet';
   edge: string;
-  label?: string;
+  label?: Bi;
   tone?: Tone;
   direction?: 'forward' | 'back';
 }
 export interface ToastAction {
   type: 'toast';
   tone: 'ok' | 'error' | 'info';
-  title: string;
-  detail?: string;
+  title: Bi;
+  detail: Bi;
 }
 
 export type VisualAction =
@@ -87,7 +87,7 @@ export type StepKind =
   | 'prepare' | 'bind' | 'execute' | 'query' | 'session' | 'cookie' | 'close' | 'return'
   | 'done' | 'error' | 'exprstmt';
 
-export interface Bi { en: string; zh: string }
+export interface Bi { en: string; zhHans: string; zhHant: string }
 export interface VarWrite { name: string; value: string }
 
 export interface TraceStep {
@@ -100,7 +100,7 @@ export interface TraceStep {
   writes: VarWrite[];
 }
 
-export interface ParseErrorInfo { line: number; message: string; friendly: string }
+export interface ParseErrorInfo { line: number; message: string; friendly: Bi }
 
 export interface GraphSnapshot {
   nodes: { id: NodeId; data: NodeData }[];
@@ -121,4 +121,4 @@ export interface ClientInputs {
   flags: { emptyUsername: boolean; wrongDbPassword: boolean };
 }
 
-export type Language = 'en' | 'zh';
+export type Language = 'en' | 'zh-Hans' | 'zh-Hant';

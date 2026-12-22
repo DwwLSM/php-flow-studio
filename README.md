@@ -12,7 +12,8 @@ No PHP or MySQL server is involved: a deterministic interpreter, compiled from *
 - Press **Run** and watch the active line, variable pills, actors, packets, MySQL rows and the explainer stay in sync.
 - **Drag any actor** to build your own mental model; connected pipes re-route live. **Auto-layout** resets the stage.
 - Open **Client inputs** to edit the simulated URL query and form body, or flip **Empty username** / **Wrong DB password** to watch the validation gate block the request and `die()` halt the script.
-- Toggle explanations between **EN / 中文**, step with the timeline, and rewind freely.
+- Switch the whole interface between **简体 / 繁體 / English** with the top-right `简 | 繁 | EN` pill — header, presets, client inputs, actor labels, playback controls, syntax hints and explanations all follow, using natural Traditional Chinese terminology and with **zero layout shift**.
+- Step with the timeline, rewind freely, and switch languages mid-run without losing your place.
 - Type code directly: preview actors appear as you type (`new mysqli(` already spawns the MySQL node), incomplete syntax never crashes the stage, and friendly hints appear under the editor.
 
 ## Screenshots
@@ -21,9 +22,20 @@ No PHP or MySQL server is involved: a deterministic interpreter, compiled from *
 |---|---|
 | ![Preview of the full preset](docs/screenshots/full-preview.png) | ![Completed run](docs/screenshots/full-end.png) |
 
-| Wrong DB password edge case | 中文 explainer |
+| Wrong DB password edge case | 繁體中文 · connect step |
 |---|---|
-| ![Wrong DB password](docs/screenshots/wrong-db-password.png) | ![Chinese explainer](docs/screenshots/zh-step.png) |
+| ![Wrong DB password](docs/screenshots/wrong-db-password.png) | ![繁體中文教學與舞台](docs/screenshots/zh-hant.png) |
+
+| 简体中文 · full preset preview |
+|---|
+| ![简体中文界面](docs/screenshots/zh-hans.png) |
+
+### Trilingual UI (简体 / 繁體 / English)
+
+- Every explanation, tip, parse hint, toast and packet label leaves the C++ core as `{ en, zhHans, zhHant }`; preset titles/subtitles, header buttons, client-input labels, actor titles/badges, playback copy and the explainer live in `src/i18n.ts`.
+- Traditional Chinese uses natural computing terminology (資料庫、伺服器、變數、預處理、驗證、工作階段、跳脫) rather than character-level conversion.
+- The selection is persisted in `localStorage`; legacy `'zh'` values are normalised to `'zh-Hans'`. `<html lang>` and the document title follow the selection.
+- **Zero layout shift:** the top bar stays single-row with fixed-width buttons and a fixed-width `简 | 繁 | EN` pill; localized node text uses explicit line-heights so CJK fallback font metrics cannot change actor heights; the explainer has a fixed 112 px height (0 px overflow measured across all 18 steps × 3 languages at 1440 px). Dragged node positions and edge routes are untouched by a language switch.
 
 ## Quick start
 
@@ -32,7 +44,7 @@ Requirements: **Node 22+**.
 ```bash
 npm ci
 npm run dev          # http://localhost:5173
-npm test             # 29 engine checks (vitest)
+npm test             # 31 engine checks (vitest)
 npm run build        # production build -> dist/ (works at any base path)
 npm run preview      # serve the production build locally
 ```
@@ -91,8 +103,8 @@ Editor ↔ stage linking: hovering a source line spotlights the actors mapped to
 
 ## Verification
 
-- **Unit tests** — `npm test`: **29 passed** (vitest on the real wasm module): all five presets, deterministic fold / step-back equivalence, empty-username guard, wrong DB password, SQL injection stored as data, tolerant parser cases, friendly runtime errors, warnings, functions and loops.
-- **End-to-end smoke test** — `tests/e2e_smoke.py` (Playwright + headless Chromium) runs the **production build served from a sub-path** (`/php-flow-studio/`) and checks **87 assertions**:
+- **Unit tests** — `npm test`: **31 passed** (vitest on the real wasm module): all five presets, deterministic fold / step-back equivalence, empty-username guard, wrong DB password, SQL injection stored as data, tolerant parser cases, friendly runtime errors, warnings, functions and loops, plus trilingual engine copy (natural Traditional Chinese terms for every explanation, tip, parse hint, toast and packet label).
+- **End-to-end smoke test** — `tests/e2e_smoke.py` (Playwright + headless Chromium) runs the **production build served from a sub-path** (`/php-flow-studio/`) and checks **102 assertions**:
 
 ```bash
 npx vite build
@@ -101,7 +113,7 @@ python3 -m http.server 4173 --directory .preview &
 STUDIO_URL=http://127.0.0.1:4173/php-flow-studio/ E2E_SHOTS=.tmp/e2e python3 tests/e2e_smoke.py
 ```
 
-It covers: live preview actors, Run to completion at 2× (18 steps), MySQL row insertion, cookie jar, session vault, SQL capsules, variable pills, Step Back restoring earlier states (actors disappear again), Reset, step-forward, wrong DB password (blocked gate, failed connection, halted response), empty username (stops after 6 steps, no DB actor), prepared-statement injection staying literal data, typing incomplete `new mysqli(` (spawns MySQL + hints) then fixing it, bidirectional line ↔ node linking, dragging + position persistence + Auto-layout, 0.25× vs 2× pacing, EN/中文 toggle, live-preview off/on, responsive 1024/390 layouts, zero console errors / page errors / failed requests.
+It covers: live preview actors, Run to completion at 2× (18 steps), MySQL row insertion, cookie jar, session vault, SQL capsules, variable pills, Step Back restoring earlier states (actors disappear again), Reset, step-forward, wrong DB password (blocked gate, failed connection, halted response), empty username (stops after 6 steps, no DB actor), prepared-statement injection staying literal data, typing incomplete `new mysqli(` (spawns MySQL + hints) then fixing it, bidirectional line ↔ node linking, dragging + position persistence + Auto-layout, the trilingual switcher (简 / 繁 / EN copy for header, presets, actors, dock and explainer; natural Traditional terms; PHP code unchanged; TTL localisation), zero layout shift across all three languages (geometry of header controls, all 8 actors, editor, stage, dock and explainer compared before/after each switch), single-row top bar, `zh-Hant` persistence across reload, legacy `zh` → `zh-Hans` migration, 0.25× vs 2× pacing, live-preview off/on, responsive 1024/390 layouts, zero console errors / page errors / failed requests.
 
 ### Acceptance criteria → where it is verified
 
@@ -114,6 +126,9 @@ It covers: live preview actors, Run to completion at 2× (18 steps), MySQL row i
 | Full preset demonstrates GET, POST, cleaning, `$_SESSION`, `setcookie`, mysqli, prepare/bind/execute row, echo | E2E B1–B16; engine test "full flow touches all eight actors" |
 | Errors surface as friendly hints, not page crashes | E2E F2/F6, M1–M3; engine tests for unknown function/session misuse |
 | Production build loads from a Pages-style sub-path with no 404s | E2E run against `/php-flow-studio/`; M1–M3 |
+| Top-right `简 / 繁 / EN` pill localizes the whole interface; PHP code unchanged | E2E J1–J10; engine test "trilingual engine copy" |
+| Zero layout shift: single-row top bar, stable actor nodes, stable dock/explainer | E2E J11–J13 (max rect delta ≤ 0.6 px; top bar height 62 px, no overflow) |
+| Language persists; legacy `zh` maps to `zh-Hans` | E2E J14–J17 |
 
 ## Deploying to GitHub Pages
 

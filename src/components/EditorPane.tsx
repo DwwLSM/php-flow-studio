@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useAppStore } from '../state/store';
-import { presetById } from '../engine/presets';
+import { footLineLabel, hintsMoreLabel, lineLabel, linesLabel, linkingLabel, pick, presetText, tr } from '../i18n';
 import CodeEditor from './CodeEditor';
 import InputsDrawer from './InputsDrawer';
 import { IconInfo } from './Icons';
@@ -17,8 +17,9 @@ export default function EditorPane() {
   const inputsOpen = useAppStore((s) => s.inputsOpen);
   const presetId = useAppStore((s) => s.presetId);
   const analyzeMs = useAppStore((s) => s.analyzeMs);
+  const language = useAppStore((s) => s.language);
 
-  const preset = presetById(presetId);
+  const presetTitle = presetText(presetId, language).title;
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   const activeLine = cursor >= 0 && cursor < steps.length ? steps[cursor].line : null;
 
@@ -50,8 +51,8 @@ export default function EditorPane() {
           <span className="php-dot" />
           index.php
         </div>
-        <div className="editor-crumb">{preset.title}</div>
-        <div className="editor-hint">hover a line → spotlight its actor</div>
+        <div className="editor-crumb">{presetTitle}</div>
+        <div className="editor-hint">{tr(language, 'hoverHint')}</div>
       </div>
 
       <div className="editor-shell">
@@ -74,11 +75,11 @@ export default function EditorPane() {
           <div className="hints-copy">
             {parseErrors.slice(0, 2).map((e, i) => (
               <span className="hint" key={i}>
-                <span className="hint-line">Line {e.line}</span>
-                <span>{e.friendly}</span>
+                <span className="hint-line">{lineLabel(language, e.line)}</span>
+                <span>{pick(e.friendly, language)}</span>
               </span>
             ))}
-            {parseErrors.length > 2 ? <span className="hint-more">+{parseErrors.length - 2} more hints</span> : null}
+            {parseErrors.length > 2 ? <span className="hint-more">{hintsMoreLabel(language, parseErrors.length - 2)}</span> : null}
           </div>
         </div>
       ) : null}
@@ -86,15 +87,13 @@ export default function EditorPane() {
       {inputsOpen ? <InputsDrawer /> : null}
 
       <div className="editor-foot">
-        <span>line {activeLine != null ? activeLine : '—'}</span>
+        <span>{footLineLabel(language, activeLine)}</span>
         <span className="foot-sep">/</span>
-        <span>{lineCount} lines</span>
+        <span>{linesLabel(language, lineCount)}</span>
         {selectedNode ? (
-          <span className="foot-linked">
-            linking: {selectedNode} → {linkedLines.length} line{linkedLines.length === 1 ? '' : 's'}
-          </span>
+          <span className="foot-linked">{linkingLabel(language, selectedNode, linkedLines.length)}</span>
         ) : null}
-        <span className="engine-badge" title="C++20 engine compiled to WebAssembly; the script is re-analysed after every edit">
+        <span className="engine-badge" title={tr(language, 'engineTitle')}>
           <span className="engine-led" />
           C++→Wasm · {msText} ms
         </span>
