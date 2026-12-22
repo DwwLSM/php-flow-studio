@@ -3,6 +3,7 @@ import { useAppStore } from '../state/store';
 import { presets } from '../engine/presets';
 import { LANGS, presetText, tr } from '../i18n';
 import { IconChevronDown, IconLayout, IconLogo, IconSliders } from './Icons';
+import SettingsMenu from './SettingsMenu';
 
 export default function Header() {
   const presetId = useAppStore((s) => s.presetId);
@@ -125,6 +126,7 @@ export default function Header() {
             </button>
           ))}
         </div>
+        <SettingsMenu mode="theater" />
       </div>
     </header>
   );

@@ -1,4 +1,14 @@
-export type NodeId = 'browser' | 'server' | 'gate' | 'filter' | 'session' | 'sql' | 'mysql' | 'response';
+export type ActorKind = 'browser' | 'server' | 'gate' | 'filter' | 'session' | 'sql' | 'mysql' | 'response';
+/** Stage actors are singletons except databases, keyed by handle: `mysql:$conn`. */
+export type NodeId = ActorKind | `mysql:${string}`;
+
+/** Maps a node id (`mysql:$conn2`) to its actor component kind (`mysql`). */
+export function actorKindOf(id: string): ActorKind {
+  return (id.startsWith('mysql:') ? 'mysql' : id) as ActorKind;
+}
+export function isDbNodeId(id: string): boolean {
+  return id.startsWith('mysql');
+}
 export type Tone = 'sky' | 'violet' | 'amber' | 'rose' | 'emerald' | 'lime' | 'cyan' | 'pink' | 'slate';
 export type EdgeStatus = 'idle' | 'active' | 'ok' | 'error';
 
@@ -38,6 +48,8 @@ export interface SqlSlot { type: string | null; value: string | null; filled: bo
 export interface SqlData { kind: 'sql'; sql: string; slots: SqlSlot[]; status: 'idle' | 'prepared' | 'bound' | 'executed' | 'closed' }
 export interface MysqlData {
   kind: 'mysql';
+  var: string;
+  host: string;
   database: string;
   table: string;
   columns: string[];
@@ -45,7 +57,7 @@ export interface MysqlData {
   status: 'idle' | 'connected' | 'failed' | 'closed';
   error: string | null;
 }
-export interface ResponseData { kind: 'response'; status: number; lines: string[]; halted: boolean }
+export interface ResponseData { kind: 'response'; status: number; lines: string[]; halted: boolean; redirect: string | null }
 
 export type NodeData = BrowserData | ServerData | GateData | FilterData | SessionData | SqlData | MysqlData | ResponseData;
 
@@ -83,7 +95,7 @@ export type VisualAction =
   | ToastAction;
 
 export type StepKind =
-  | 'assign' | 'sanitize' | 'guard' | 'branch' | 'loop' | 'die' | 'echo' | 'connect'
+  | 'assign' | 'sanitize' | 'guard' | 'branch' | 'loop' | 'die' | 'echo' | 'header' | 'connect'
   | 'prepare' | 'bind' | 'execute' | 'query' | 'session' | 'cookie' | 'close' | 'return'
   | 'done' | 'error' | 'exprstmt';
 

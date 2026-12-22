@@ -42,13 +42,13 @@ jobs:
           tar -xzf wasi-sdk.tar.gz -C .wasi-sdk --strip-components=1
           rm wasi-sdk.tar.gz
 
-      - name: Compile C++20 engine to WebAssembly
+      - name: Compile C++23 engine to WebAssembly
         run: WASI_SDK_PATH="$PWD/.wasi-sdk" npm run build:wasm
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Unit tests (engine)
+      - name: Unit tests (engine + glossary + studio)
         run: npm test
 
       - name: Production build

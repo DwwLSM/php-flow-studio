@@ -13,8 +13,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useAppStore } from '../state/store';
 import { graphAt } from '../engine/graph';
-import { defaultPosition } from '../engine/layout';
-import type { NodeId, PacketAction, ToastAction } from '../engine/types';
+import { defaultLayoutFor, defaultPosition } from '../engine/layout';
+import { actorKindOf, isDbNodeId, type NodeId, type PacketAction, type ToastAction } from '../engine/types';
 import { localizeEdgeLabel, pick, stageStatusText, tr } from '../i18n';
 import { nodeTypes } from './nodes/ActorNodes';
 import { edgeTypes } from './FlowEdge';
@@ -92,6 +92,23 @@ function FlowCanvasInner() {
   const activeIds = useMemo(() => new Set<string>(step ? step.nodes : []), [step]);
   const spotIds = useMemo(() => new Set<string>(hoveredLine != null ? lineToNodes[hoveredLine] || [] : []), [hoveredLine, lineToNodes]);
 
+  const dbIds = useMemo(() => graph.order.filter((id) => isDbNodeId(id)), [graph]);
+  // Focus-expand rule: one database is expanded at a time — the user's pick,
+  // otherwise the database touched by the current (or nearest earlier) step.
+  const activeDbId = useMemo<string | null>(() => {
+    if (dbIds.length === 0) return null;
+    if (selectedNode && dbIds.includes(selectedNode)) return selectedNode;
+    if (cursor >= 0 && steps.length > 0) {
+      for (let i = Math.min(cursor, steps.length - 1); i >= 0; i--) {
+        const hit = steps[i].nodes.filter((n) => isDbNodeId(n));
+        if (hit.length > 0) return hit[hit.length - 1];
+      }
+    }
+    return dbIds[0];
+  }, [dbIds, selectedNode, cursor, steps]);
+
+  const defaults = useMemo(() => defaultLayoutFor(graph.order), [graph.order]);
+
   const desired = useMemo<DesiredNode[]>(
     () =>
       graph.order
@@ -100,8 +117,8 @@ function FlowCanvasInner() {
           if (!data) return null;
           return {
             id,
-            type: id,
-            position: positions[id] || defaultPosition(id),
+            type: actorKindOf(id),
+            position: positions[id] || defaults[id] || defaultPosition(id),
             data: {
               ...data,
               __active: activeIds.has(id),
@@ -109,6 +126,9 @@ function FlowCanvasInner() {
               __run: cursor >= 0,
               __line: cursor >= 0 && step ? step.line : null,
               __lang: language,
+              __focus: id === activeDbId,
+              __multiDb: dbIds.length > 1,
+              __dbIndex: dbIds.indexOf(id),
             } as unknown as Record<string, unknown>,
             draggable: true,
             selectable: true,
@@ -116,7 +136,7 @@ function FlowCanvasInner() {
           };
         })
         .filter((n): n is DesiredNode => n !== null),
-    [graph, positions, activeIds, spotIds, selectedNode, cursor, step, language],
+    [graph, positions, defaults, activeIds, spotIds, selectedNode, cursor, step, language, activeDbId, dbIds],
   );
 
   useEffect(() => {

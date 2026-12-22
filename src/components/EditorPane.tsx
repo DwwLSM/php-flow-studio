@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useAppStore } from '../state/store';
-import { footLineLabel, hintsMoreLabel, lineLabel, linesLabel, linkingLabel, pick, presetText, tr } from '../i18n';
+import { footLineLabel, hintsMoreLabel, lineLabel, linesLabel, linkingLabel, nodeDisplayName, pick, presetText, tr } from '../i18n';
 import CodeEditor from './CodeEditor';
 import InputsDrawer from './InputsDrawer';
 import { IconInfo } from './Icons';
@@ -91,7 +91,7 @@ export default function EditorPane() {
         <span className="foot-sep">/</span>
         <span>{linesLabel(language, lineCount)}</span>
         {selectedNode ? (
-          <span className="foot-linked">{linkingLabel(language, selectedNode, linkedLines.length)}</span>
+          <span className="foot-linked">{linkingLabel(language, nodeDisplayName(selectedNode), linkedLines.length)}</span>
         ) : null}
         <span className="engine-badge" title={tr(language, 'engineTitle')}>
           <span className="engine-led" />

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the C++20 engine core to WebAssembly with wasi-sdk (clang++, wasm32-wasip1).
+# Build the C++23 engine core to WebAssembly with wasi-sdk (clang++, wasm32-wasip1).
 # Usage: WASI_SDK_PATH=/path/to/wasi-sdk npm run build:wasm
 set -euo pipefail
 
@@ -18,7 +18,7 @@ mkdir -p "$ROOT/src/wasm"
 "$CXX" \
   --target=wasm32-wasip1 \
   --sysroot="$SYSROOT" \
-  -std=c++20 -O2 -fno-exceptions -fno-rtti \
+  -std=c++23 -O2 -fno-exceptions -fno-rtti \
   -mexec-model=reactor \
   -Wl,--export=engine_analyze -Wl,--export=malloc -Wl,--export=free \
   -Wl,--export-memory -Wl,--initial-memory=16777216 -Wl,--max-memory=134217728 \

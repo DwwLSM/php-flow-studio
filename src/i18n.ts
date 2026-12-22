@@ -38,6 +38,11 @@ const STR = {
     zhHans: 'PHP Flow Studio — PHP 与 MySQLi 可视化沙箱',
     zhHant: 'PHP Flow Studio — PHP 與 MySQLi 視覺化沙箱',
   },
+  docTitleStudio: {
+    en: 'Web Studio — PHP & MySQLi browser IDE',
+    zhHans: 'Web Studio — PHP 与 MySQLi 浏览器 IDE',
+    zhHant: 'Web Studio — PHP 與 MySQLi 瀏覽器 IDE',
+  },
   brandSub: { en: 'code → motion sandbox', zhHans: '代码 → 动画沙盒', zhHant: '程式碼 → 動畫沙盒' },
   clientInputs: { en: 'Client inputs', zhHans: '客户端输入', zhHant: '用戶端輸入' },
   autoLayout: { en: 'Auto-layout', zhHans: '自动排版', zhHant: '自動排版' },
@@ -152,6 +157,8 @@ const STR = {
   },
   mysqlRefused: { en: 'connection refused', zhHans: '连接被拒绝', zhHant: '連線被拒絕' },
   responseWaiting: { en: 'waiting for echo…', zhHans: '等待 echo 输出…', zhHant: '等待 echo 輸出…' },
+  dbRowsLabel: { en: 'Rows', zhHans: '行数', zhHant: '資料列' },
+  dbCompactHint: { en: 'Click to expand', zhHans: '点击展开', zhHant: '點擊展開' },
 
   dockAria: { en: 'Playback controls and explanation', zhHans: '播放控制与讲解', zhHant: '播放控制與解說' },
   transportAria: { en: 'Playback controls', zhHans: '播放控制', zhHant: '播放控制' },
@@ -190,6 +197,17 @@ const STR = {
     zhHans: '小提示：展开“客户端输入”，改一改 URL 参数或表单字段，浏览器节点和请求数据会立刻跟着变。',
     zhHant: '小提示：展開「用戶端輸入」，改一改 URL 參數或表單欄位，瀏覽器節點和請求資料會立刻跟著變。',
   },
+
+  settingsAria: { en: 'Settings', zhHans: '设置', zhHant: '設定' },
+  settingsMode: { en: 'MODE', zhHans: '模式', zhHant: '模式' },
+  openStudio: { en: 'Open Web Studio', zhHans: '打开 Web Studio', zhHant: '開啟 Web Studio' },
+  backToTheater: { en: 'Back to Learning Theater', zhHans: '回到学习剧场', zhHant: '回到學習劇場' },
+  settingsWorkspace: { en: 'WORKSPACE', zhHans: '工作区', zhHant: '工作區' },
+  resetDb: { en: 'Reset virtual database', zhHans: '重置虚拟数据库', zhHant: '重設虛擬資料庫' },
+  copyStudioLink: { en: 'Copy Studio link', zhHans: '复制 Studio 链接', zhHant: '複製 Studio 連結' },
+  copied: { en: 'Studio link copied', zhHans: '已复制 Studio 链接', zhHant: '已複製 Studio 連結' },
+  fontSizeLabel: { en: 'Editor font size', zhHans: '编辑器字号', zhHant: '編輯器字號' },
+  studioLoading: { en: 'Opening Web Studio…', zhHans: '正在打开 Web Studio…', zhHant: '正在開啟 Web Studio…' },
 } satisfies Record<string, Bi>;
 
 export type StrKey = keyof typeof STR;
@@ -206,6 +224,7 @@ export const KIND_LABEL: Record<string, Bi> = {
   loop: { en: 'LOOP', zhHans: '循环', zhHant: '迴圈' },
   die: { en: 'STOP', zhHans: '停止', zhHant: '停止' },
   echo: { en: 'RESPONSE', zhHans: '响应', zhHant: '回應' },
+  header: { en: 'HEADER', zhHans: '响应头', zhHant: '回應標頭' },
   connect: { en: 'MYSQL CONNECT', zhHans: 'MySQL 连接', zhHant: 'MySQL 連線' },
   prepare: { en: 'PREPARE', zhHans: '预处理', zhHant: '預處理' },
   bind: { en: 'BIND PARAM', zhHans: '绑定参数', zhHant: '綁定參數' },
@@ -257,6 +276,14 @@ const PRESET_TEXT: Record<string, { title: Bi; subtitle: Bi }> = {
       zhHant: 'GET + POST + Session + Cookie + 預處理插入',
     },
   },
+  'dual-db': {
+    title: { en: 'Dual-Database Sync', zhHans: '双数据库同步', zhHant: '雙資料庫同步' },
+    subtitle: {
+      en: '$conn and $conn2, statement ownership, close only one',
+      zhHans: '$conn 与 $conn2、语句归属、只关一个连接',
+      zhHant: '$conn 與 $conn2、語句歸屬、只關一個連線',
+    },
+  },
 };
 
 export function presetText(id: string, lang: Language): { title: string; subtitle: string } {
@@ -296,6 +323,10 @@ export function footLineLabel(lang: Language, n: number | null): string {
 export function linesLabel(lang: Language, n: number): string {
   if (lang === 'en') return n + (n === 1 ? ' line' : ' lines');
   return n + ' 行';
+}
+
+export function nodeDisplayName(id: string): string {
+  return id.startsWith('mysql:$') ? id.slice(6) : id;
 }
 
 export function linkingLabel(lang: Language, node: string, n: number): string {
@@ -368,6 +399,10 @@ export function ttlLabel(lang: Language, ttl: string): string {
   return m[1] + ' ' + (lang === 'zh-Hans' ? pair[0] : pair[1]);
 }
 
+
+export function rowsBadgeLabel(lang: Language, n: number): string {
+  return tr(lang, 'dbRowsLabel') + ': ' + n;
+}
 
 export function filterRemovedLabel(lang: Language, removed: string | null): string {
   if (!removed) return '';

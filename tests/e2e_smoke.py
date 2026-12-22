@@ -10,6 +10,7 @@ import os
 import re
 import sys
 import time
+import zipfile
 
 from playwright.sync_api import sync_playwright
 
@@ -114,6 +115,13 @@ def card_title(page):
     return page.locator(".glossary-title").inner_text()
 
 
+def studio_rail(page, tab):
+    btn = page.locator('[data-rail="' + tab + '"]')
+    if "is-on" not in (btn.get_attribute("class") or ""):
+        btn.click()
+        page.wait_for_timeout(280)
+
+
 def card_rect(page):
     return page.evaluate(
         """() => { const c = document.querySelector('.glossary-card'); if (!c) return null;
@@ -153,7 +161,7 @@ def max_delta(a, b):
 
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path=CHROMIUM, args=["--no-sandbox"])
-    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=1, permissions=["clipboard-read", "clipboard-write"])
     page = ctx.new_page()
     console_errors = []
     page_errors = []
@@ -176,7 +184,7 @@ with sync_playwright() as p:
     # ---------- B. full preset ----------
     click_preset(page, "full-flow")
     ids = node_ids(page)
-    check("B1 full preview has 8 actors", ids == ["browser", "filter", "gate", "mysql", "response", "server", "session", "sql"], ids)
+    check("B1 full preview has 8 actors", ids == ["browser", "filter", "gate", "mysql:$conn", "response", "server", "session", "sql"], ids)
     check("B2 preview state", "8 actors ready" in page.locator(".stage-state").inner_text(), page.locator(".stage-state").inner_text())
     shot(page, "01-full-preview")
 
@@ -221,7 +229,7 @@ with sync_playwright() as p:
     check("B25 mysql connected at connect step", "connected" in page.locator(".actor--mysql .chip").inner_text().lower())
     reset_playback(page)
     wait_state(page, "preview")
-    check("B26 reset returns to preview", node_ids(page) == ["browser", "filter", "gate", "mysql", "response", "server", "session", "sql"], node_ids(page))
+    check("B26 reset returns to preview", node_ids(page) == ["browser", "filter", "gate", "mysql:$conn", "response", "server", "session", "sql"], node_ids(page))
     check("B27 reset explainer idle", "Press Run" in page.locator(".explain-text").inner_text())
 
     page.locator('[data-act="forward"]').click()
@@ -255,7 +263,7 @@ with sync_playwright() as p:
     run_to_end(page, timeout=20000)
     check("D1 halted after 6 steps", page.locator(".stage-state").inner_text() == "halted · 6 steps", page.locator(".stage-state").inner_text())
     check("D2 gate blocked", "blocked" in page.locator(".actor--gate .chip").inner_text().lower())
-    check("D3 no mysql actor spawned", page.locator('.react-flow__node[data-id="mysql"]').count() == 0)
+    check("D3 no mysql actor spawned", page.locator('.react-flow__node[data-id="mysql:$conn"]').count() == 0)
     dlines = page.locator(".actor--response .resp-line").all_inner_texts()
     check("D4 die message", dlines == ["Username is required."], dlines)
     check("D5 only PHPSESSID cookie", page.locator(".actor--browser .cookie").count() == 1 and "PHPSESSID" in page.locator(".actor--browser .cookie-list").inner_text())
@@ -295,14 +303,14 @@ with sync_playwright() as p:
     page.keyboard.press("Control+End")
     page.keyboard.type("\n$conn = new mysqli(")
     page.wait_for_timeout(650)
-    check("F1 incomplete mysqli spawns mysql actor", page.locator('.react-flow__node[data-id="mysql"]').count() == 1, node_ids(page))
+    check("F1 incomplete mysqli spawns mysql actor", page.locator('.react-flow__node[data-id="mysql:$conn"]').count() == 1, node_ids(page))
     hint_text = page.locator(".hints").inner_text() if page.locator(".hints").count() > 0 else ""
     check("F2 syntax hints appear while incomplete", page.locator(".hints").count() == 1 and ("Add )" in hint_text or "close this list" in hint_text), hint_text)
     check("F3 still in preview (not running)", page.locator(".stage-state").inner_text().startswith("preview"))
     page.keyboard.type("'localhost', 'root', 'secret', 'demo_app');")
     page.wait_for_timeout(650)
     check("F4 hints clear after completing the call", page.locator(".hints").count() == 0, page.locator(".hints").inner_text() if page.locator(".hints").count() else "")
-    check("F5 mysql actor remains", page.locator('.react-flow__node[data-id="mysql"]').count() == 1)
+    check("F5 mysql actor remains", page.locator('.react-flow__node[data-id="mysql:$conn"]').count() == 1)
     page.keyboard.press("Control+End")
     page.keyboard.type("\n$broken = ;")
     page.wait_for_timeout(500)
@@ -319,21 +327,21 @@ with sync_playwright() as p:
     page.mouse.move(300, 30)
     page.wait_for_timeout(200)
     check("G2 spotlight clears on mouse leave", page.locator(".actor.is-spot").count() == 0)
-    page.locator('.react-flow__node[data-id="mysql"] .actor-head').click()
+    page.locator('.react-flow__node[data-id="mysql:$conn"] .actor-head').click()
     page.wait_for_timeout(300)
     check("G3 clicking a node highlights source lines", page.locator(".cm-line.linked-line").count() >= 1, page.locator(".cm-line.linked-line").count())
     check("G4 node shows selected state", page.locator(".actor--mysql.is-selected").count() == 1)
     foot = page.locator(".foot-linked").inner_text() if page.locator(".foot-linked").count() else ""
-    check("G5 footer describes the link", "linking: mysql" in foot, foot)
+    check("G5 footer describes the link", "linking: $conn" in foot, foot)
     page.locator(".react-flow__pane").click(position={"x": 400, "y": 575})
     page.wait_for_timeout(250)
     check("G6 pane click clears linked lines", page.locator(".cm-line.linked-line").count() == 0)
     shot(page, "07-node-line-linking")
 
     # ---------- H. drag, persistence, auto-layout ----------
-    node = page.locator('.react-flow__node[data-id="mysql"]')
+    node = page.locator('.react-flow__node[data-id="mysql:$conn"]')
     before_tf = node.evaluate("el => el.style.transform")
-    box = page.locator('.react-flow__node[data-id="mysql"] .actor-head').bounding_box()
+    box = page.locator('.react-flow__node[data-id="mysql:$conn"] .actor-head').bounding_box()
     cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     page.mouse.move(cx, cy)
     page.mouse.down()
@@ -347,13 +355,13 @@ with sync_playwright() as p:
         page.locator('[data-act="forward"]').click()
         page.wait_for_timeout(40)
     page.wait_for_timeout(200)
-    check("H2 dragged position survives stepping", page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform") == dragged_tf)
+    check("H2 dragged position survives stepping", page.locator('.react-flow__node[data-id="mysql:$conn"]').evaluate("el => el.style.transform") == dragged_tf)
     reset_playback(page)
     page.wait_for_timeout(300)
-    check("H3 dragged position survives reset", page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform") == dragged_tf)
+    check("H3 dragged position survives reset", page.locator('.react-flow__node[data-id="mysql:$conn"]').evaluate("el => el.style.transform") == dragged_tf)
     page.locator('[data-act="layout"]').click()
     page.wait_for_timeout(900)
-    laid_tf = page.locator('.react-flow__node[data-id="mysql"]').evaluate("el => el.style.transform")
+    laid_tf = page.locator('.react-flow__node[data-id="mysql:$conn"]').evaluate("el => el.style.transform")
     check("H4 auto-layout restores default position", laid_tf != dragged_tf and "610px" in laid_tf.replace(" ", ""), laid_tf)
     shot(page, "08-after-autolayout")
 
@@ -374,7 +382,7 @@ with sync_playwright() as p:
     pick_lang(page, "zh-Hant")
     g_hant = geom(page)
     check("J5 繁: header copy localizes", "用戶端輸入" in page.locator('[data-act="inputs"]').inner_text() and "自動排版" in page.locator('[data-act="layout"]').inner_text())
-    check("J6 繁: actor terms use Traditional wording", page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "瀏覽器" and page.locator('.react-flow__node[data-id="mysql"] .actor-kicker').inner_text() == "資料庫" and page.locator('.react-flow__node[data-id="server"] .actor-title').inner_text() == "PHP 伺服器")
+    check("J6 繁: actor terms use Traditional wording", page.locator('.react-flow__node[data-id="browser"] .actor-title').inner_text() == "瀏覽器" and page.locator('.react-flow__node[data-id="mysql:$conn"] .actor-kicker').inner_text() == "資料庫" and page.locator('.react-flow__node[data-id="server"] .actor-title').inner_text() == "PHP 伺服器")
     check("J7 繁: explainer copy localizes", "按「執行」" in page.locator(".explain-text").inner_text() and "指令碼" in page.locator(".explain-text").inner_text(), page.locator(".explain-text").inner_text()[:100])
     for _ in range(10):
         page.locator('[data-act="forward"]').click()
@@ -521,8 +529,8 @@ with sync_playwright() as p:
         ('.react-flow__node[data-id="filter"] .actor-title', "filter", "Sanitizer · trim() / htmlspecialchars()"),
         ('.react-flow__node[data-id="session"] .actor-title', "session", "Session"),
         ('.react-flow__node[data-id="sql"] .actor-title', "sql", "SQL blueprint · Prepared statement"),
-        ('.react-flow__node[data-id="mysql"] .actor-title', "mysql", "MySQL database · Table / Field / Record"),
-        ('.react-flow__node[data-id="mysql"] .actor-chip .chip', "mysql-connect", "MySQLi connection · new mysqli"),
+        ('.react-flow__node[data-id="mysql:$conn"] .actor-title', "mysql", "MySQL database · Table / Field / Record"),
+        ('.react-flow__node[data-id="mysql:$conn"] .actor-chip .chip', "mysql-connect", "MySQLi connection · new mysqli"),
         ('.react-flow__node[data-id="response"] .actor-title', "response", "HTTP response · echo / die"),
     ]
     for sel, gid, title in triggers:
@@ -547,9 +555,9 @@ with sync_playwright() as p:
     close_drawer(page)
     hover_center(page, '.react-flow__node[data-id="browser"] .actor-title', 620)
     check("N18 popover open before drag", page.locator(".glossary-card").count() == 1)
-    mysql_node = page.locator('.react-flow__node[data-id="mysql"]')
+    mysql_node = page.locator('.react-flow__node[data-id="mysql:$conn"]')
     before_tf = mysql_node.evaluate("el => el.style.transform")
-    mb = page.locator('.react-flow__node[data-id="mysql"] .actor-head').bounding_box()
+    mb = page.locator('.react-flow__node[data-id="mysql:$conn"] .actor-head').bounding_box()
     mx, my = mb["x"] + mb["width"] / 2, mb["y"] + mb["height"] / 2
     page.mouse.move(mx, my)
     page.wait_for_timeout(50)
@@ -641,7 +649,7 @@ with sync_playwright() as p:
     reset_playback(page)
     page.wait_for_timeout(300)
     for sel, gid in [
-        ('.react-flow__node[data-id="mysql"] .actor-title', "mysql"),
+        ('.react-flow__node[data-id="mysql:$conn"] .actor-title', "mysql"),
         ('.react-flow__node[data-id="sql"] .actor-title', "sql"),
         ('.react-flow__node[data-id="response"] .actor-title', "response"),
     ]:
@@ -670,6 +678,216 @@ with sync_playwright() as p:
     page.keyboard.press("Escape")
     page.set_viewport_size({"width": 1440, "height": 900})
     page.wait_for_timeout(500)
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.wait_for_timeout(300)
+
+    # ---------- O. multi-database Learning Theater (v2) ----------
+    click_preset(page, "dual-db")
+    pick_lang(page, "en")
+    page.wait_for_timeout(500)
+    o_ids = node_ids(page)
+    check("O1 dual preset previews two database actors", o_ids == ["browser", "filter", "mysql:$conn", "mysql:$conn2", "response", "server", "sql"], o_ids)
+    check("O2 focus-expand: one DB expanded, one compact pill", page.locator(".actor--mysql.is-collapsed").count() == 1 and page.locator(".actor--mysql:not(.is-collapsed)").count() == 1)
+    pills = page.locator(".actor--mysql .db-id-pill").all_inner_texts()
+    check("O3 identity pills show var · host", "$conn · localhost" in pills and "$conn2 · 129.23.12.23" in pills, pills)
+    compact = page.locator(".actor--mysql.is-collapsed .db-compact").inner_text().replace("\n", " ")
+    check("O4 compact pill shows host/db + row badge", "demo_app" in compact and "Rows:" in compact, compact)
+    b0 = page.locator('.react-flow__node[data-id="mysql:$conn"] .actor').bounding_box()
+    b1 = page.locator('.react-flow__node[data-id="mysql:$conn2"] .actor').bounding_box()
+    check("O5 adaptive layout stacks DB actors without overlap", b1["y"] > b0["y"] + b0["height"] - 6 and b1["y"] - b0["y"] > 100, [round(b0["y"], 1), round(b1["y"], 1)])
+    shot(page, "15-dual-preview")
+    page.locator(".speed-btn", has_text="2×").click()
+    run_to_end(page, timeout=30000)
+    check("O6 dual preset completes (20 steps)", "20 steps" in page.locator(".stage-state").inner_text(), page.locator(".stage-state").inner_text())
+    check("O7 response summarises the sync", page.locator(".actor--response .resp-line").all_inner_texts() == ["Synced to both databases: Alice"], page.locator(".actor--response .resp-line").all_inner_texts())
+    chips = [t.lower() for t in page.locator(".actor--mysql .chip").all_inner_texts()]
+    check("O8 close() closed only $conn, $conn2 stays connected", sorted(chips) == ["closed", "connected"], chips)
+    check("O9 expanded DB shows its row; compact shows count", page.locator(".actor--mysql:not(.is-collapsed) .db-row:not(.db-row--head)").count() == 1 and "Rows: 1" in page.locator(".actor--mysql.is-collapsed .db-compact").inner_text(), page.locator(".actor--mysql.is-collapsed .db-compact").inner_text().replace("\n", " "))
+    page.locator('.react-flow__node[data-id="mysql:$conn2"] .actor-head').click()
+    page.wait_for_timeout(450)
+    check("O10 clicking a collapsed DB expands it", page.locator('.react-flow__node[data-id="mysql:$conn2"] .actor--mysql:not(.is-collapsed)').count() == 1 and page.locator('.react-flow__node[data-id="mysql:$conn"] .actor--mysql.is-collapsed').count() == 1)
+    row2 = page.locator('.react-flow__node[data-id="mysql:$conn2"] .db-row:not(.db-row--head)').inner_text()
+    check("O11 the newly expanded DB shows its own table row", "Alice" in row2, row2.replace("\n", " "))
+    shot(page, "16-dual-complete")
+    page.locator(".react-flow__pane").click(position={"x": 480, "y": 560})
+    page.wait_for_timeout(200)
+    reset_playback(page)
+    page.locator(".speed-btn", has_text="1×").click()
+    click_preset(page, "full-flow")
+    page.wait_for_timeout(500)
+    check("O12 single database renders exactly like before", page.locator(".actor--mysql").count() == 1 and page.locator(".actor--mysql.is-collapsed").count() == 0 and page.locator('.react-flow__node[data-id="mysql:$conn"] .db-row--head').count() == 1)
+
+    # ---------- P. settings gear, hash routing & lazy Studio loading ----------
+    page.goto(URL, wait_until="networkidle")
+    page.wait_for_selector('.react-flow__node[data-id="browser"]', timeout=30000)
+    page.wait_for_timeout(700)
+    res_before = page.evaluate("() => performance.getEntriesByType('resource').map(e => e.name)")
+    leaked = [n.split("/")[-1] for n in res_before if "php_8_3" in n or "StudioApp-" in n]
+    check("P1 theater loads no PHP-Wasm or Studio chunk", len(leaked) == 0, leaked)
+    gear_pos = page.evaluate(
+        """() => { const bar = document.querySelector('.topbar'); const kids = [...bar.children].map(c => c.getBoundingClientRect());
+             const mids = kids.map(k => Math.round((k.y + k.height/2)*10)/10); const actions = document.querySelector('.topbar-actions');
+             const last = actions.lastElementChild; return { h: Math.round(bar.getBoundingClientRect().height*10)/10, mids: new Set(mids).size,
+             overflow: bar.scrollWidth - bar.clientWidth, last: last ? last.className : '', lastRight: last ? Math.round(last.getBoundingClientRect().right) : 0, vw: innerWidth }; }"""
+    )
+    check("P2 top bar stays single-row with the gear at the far right", gear_pos["h"] <= 62.5 and gear_pos["mids"] <= 2 and gear_pos["overflow"] <= 1 and "settings-wrap" in gear_pos["last"] and gear_pos["vw"] - gear_pos["lastRight"] <= 20, gear_pos)
+    page.locator('[data-act="settings"]').click()
+    page.wait_for_timeout(220)
+    items = page.locator(".settings-item").all_inner_texts()
+    check("P3 settings menu lists mode + workspace actions", len(items) == 4 and "Open Web Studio" in items[0] and "Reset virtual database" in items[1] and "Copy Studio link" in items[2] and "Editor font size" in items[3], items)
+    page.locator('[data-act="copy-studio-link"]').click()
+    page.wait_for_timeout(300)
+    clip = page.evaluate("async () => { try { return await navigator.clipboard.readText(); } catch (e) { return 'ERR:' + e; } }")
+    check("P4 copy Studio link puts the shareable URL on the clipboard", isinstance(clip, str) and clip.endswith("#/studio") and "/php-flow-studio/" in clip, clip)
+    page.locator('[data-act="font-size"]').click()
+    page.wait_for_timeout(180)
+    check("P5 editor font-size toggle persists 15px", page.locator(".settings-value").inner_text() == "15px" and page.evaluate("() => JSON.parse(localStorage.getItem('php-flow-studio:studio-ui') || '{}').fontSize") == 15)
+    page.locator('[data-act="font-size"]').click()
+    page.wait_for_timeout(140)
+    page.locator('[data-act="open-studio"]').click()
+    page.wait_for_selector(".studio", timeout=90000)
+    page.wait_for_timeout(500)
+    check("P6 gear switches to #/studio without a page reload", page.evaluate("() => location.hash") == "#/studio" and "Web Studio" in page.title(), [page.evaluate("() => location.hash"), page.title()])
+    res_after = page.evaluate("() => performance.getEntriesByType('resource').map(e => e.name)")
+    check("P7 Studio chunk + PHP-Wasm load only after entering Studio", any("php_8_3" in n for n in res_after) and any("StudioApp-" in n for n in res_after), [n.split("/")[-1] for n in res_after if "php_8_3" in n or "StudioApp-" in n][:4])
+    page.wait_for_timeout(1400)
+    check("P8 status bar reports PHP 8.3 ready", "PHP 8.3 ready" in page.locator(".studio-status").inner_text(), page.locator(".studio-status").inner_text().replace("\n", " | ")[:80])
+
+    # ---------- Q. Web Studio: real PHP-Wasm + virtual MySQLi ----------
+    fr = page.frame_locator(".preview-frame")
+    fr.locator("h1", has_text="Guestbook").wait_for(timeout=20000)
+    check("Q1 Studio boots with the guestbook project rendered by PHP", page.locator(".tab").all_inner_texts() == ["index.php"] and "Guestbook" in fr.locator("h1").inner_text(), page.locator(".tab").all_inner_texts())
+    before_tx = page.locator(".req-hop").count()
+    page.locator('[data-act="studio-save"]').click()
+    page.wait_for_timeout(750)
+    check("Q2 Save & run reloads the preview through the router", page.locator(".req-hop").count() > before_tx, [before_tx, page.locator(".req-hop").count()])
+    fr.locator('input[name="name"]').fill("Ada")
+    fr.locator('textarea[name="message"]').fill("Hello from Studio")
+    fr.locator('button[type="submit"]').click()
+    fr.locator(".pill", has_text="2 entries").wait_for(timeout=12000)
+    first_li = fr.locator("li").first.inner_text()
+    check("Q3 form POST inserts a row and redirects back", "Ada" in first_li and fr.locator("li").count() == 2, first_li.replace("\n", " ")[:70])
+    q_hops = [h.replace("\n", " ") for h in page.locator(".req-hop").all_inner_texts()[:3]]
+    check("Q4 request log shows POST → 302 redirect → GET 200", any(h.startswith("POST /index.php 302") and "Redirect" in h for h in q_hops) and any(h.startswith("GET /index.php 200") for h in q_hops), q_hops)
+    page.locator('[data-panel-tab="sql"]').click()
+    page.wait_for_timeout(220)
+    sql_rows = [s.replace("\n", " ") for s in page.locator(".sql-row").all_inner_texts()]
+    check("Q5 SQL log records the prepared INSERT with its parameters", any("INSERT" in s and "Ada" in s and "Hello from Studio" in s for s in sql_rows), len(sql_rows))
+    shot(page, "17-studio-guestbook")
+    studio_rail(page, "database")
+    page.wait_for_timeout(280)
+    card_head = page.locator(".db-card-head").inner_text().replace("\n", " ") if page.locator(".db-card").count() else "no db card"
+    check("Q6 inspector lists the virtual database and its rows", page.locator(".db-card").count() == 1 and page.locator(".db-grid tbody tr").count() >= 2 and "demo_app" in card_head, card_head)
+    page.locator(".quick-input").fill("SELECT COUNT(*) AS n FROM entries")
+    page.locator('[data-act="db-run-sql"]').click()
+    page.wait_for_timeout(550)
+    qr = page.locator(".quick-result").inner_text().replace("\n", " ").strip()
+    check("Q7 quick SQL runner returns the live count", "N" in qr and "2" in qr and "Session" not in qr, qr[:60])
+    studio_rail(page, "explorer")
+    page.wait_for_timeout(140)
+    page.locator('[data-template="login"] [data-act="load-template"]').click()
+    fr.locator("h1", has_text="Sign in").wait_for(timeout=15000)
+    page.wait_for_function("() => document.querySelectorAll('.tree-file').length >= 6", timeout=8000)
+    page.wait_for_timeout(200)
+    tabs_now = page.locator(".tab").all_inner_texts()
+    sign_h1 = fr.locator("h1").inner_text()
+    tree_count = page.locator(".tree-file").count()
+    q8_ok = tree_count >= 6 and "Sign in" in sign_h1 and tabs_now == ["index.php"]
+    check("Q8 loading a starter swaps files, tabs and preview", q8_ok, [tabs_now, tree_count, sign_h1[:30]])
+    cm_txt = page.locator(".cm-content").inner_text()
+    check("Q9 editor shows the new template source", "session_start" in cm_txt and "Location: dashboard.php" in cm_txt, cm_txt[:70].replace("\n", " "))
+    fr.locator('input[name="password"]').fill("secret123")
+    fr.locator('button[type="submit"]').click()
+    fr.locator("h1", has_text="Welcome back, alice!").wait_for(timeout=15000)
+    check("Q10 login posts to login.php, follows header(Location) and guards the dashboard", page.locator('[data-act="pv-url"]').input_value() == "/dashboard.php", page.locator('[data-act="pv-url"]').input_value())
+    page.locator('[data-panel-tab="state"]').click()
+    page.wait_for_timeout(220)
+    state_txt = page.locator(".state-grid").inner_text().replace("\n", " ")
+    check("Q11 state snapshot shows $_SESSION and the PHPSESSID cookie", "user" in state_txt and "alice" in state_txt and "PHPSESSID" in state_txt, state_txt[:120])
+    shot(page, "18-studio-login")
+    page.evaluate("() => { window.__studioProbe = 41; document.querySelector('.studio-topbar [data-lang=\"zh-Hant\"]').click(); }")
+    page.wait_for_timeout(450)
+    check("Q12 繁 switch updates Studio copy in place (no reload)", page.locator(".side-title").first.inner_text() == "檔案總管" and "儲存並執行" in page.locator('[data-act="studio-save"]').inner_text() and page.evaluate("() => window.__studioProbe") == 41, page.locator(".side-title").first.inner_text())
+    check("Q13 preview + session survive the language switch", "Welcome back, alice!" in fr.locator("h1").inner_text() and page.locator('[data-act="pv-url"]').input_value() == "/dashboard.php")
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(".studio", timeout=90000)
+    page.wait_for_timeout(1600)
+    fr = page.frame_locator(".preview-frame")
+    fr.locator("h1", has_text="Welcome back, alice!").wait_for(timeout=20000)
+    check("Q14 reload restores project, database, cookies and session", page.locator('[data-act="pv-url"]').input_value() == "/dashboard.php" and page.locator(".side-title").first.inner_text() == "檔案總管", [page.locator('[data-act="pv-url"]').input_value(), page.locator(".side-title").first.inner_text()])
+    page.evaluate("() => document.querySelector('.studio-topbar [data-lang=\"en\"]').click()")
+    page.wait_for_timeout(320)
+    studio_rail(page, "templates")
+    page.locator('[data-template-card="blank"] [data-act="load-template-panel"]').click()
+    fr.locator("h1", has_text="Hello from PHP").wait_for(timeout=15000)
+    check("Q15 blank template renders a loop and a date", "Server time:" in fr.locator("body").inner_text())
+    page.locator(".cm-content").click()
+    page.keyboard.press("Control+a")
+    page.keyboard.type("<?php undefined_helper_fn();")
+    page.wait_for_timeout(380)
+    check("Q16 editing marks the tab dirty", page.locator(".tab-dirty").count() >= 1, page.locator(".tab-dirty").count())
+    page.keyboard.press("Control+s")
+    page.wait_for_timeout(1000)
+    err_rows = [e.replace("\n", " ") for e in page.locator(".err-row").all_inner_texts()]
+    check("Q17 runtime errors surface in the PHP errors panel", page.locator(".err-row").count() >= 1 and any("undefined_helper_fn" in e for e in err_rows), err_rows[:1])
+    check("Q18 preview status reflects the 500 error", page.locator(".pv-status").inner_text() == "500", page.locator(".pv-status").inner_text())
+    check("Q19 editor decorates the failing PHP line", page.locator(".cm-line.cm-studio-error").count() >= 1, page.locator(".cm-line.cm-studio-error").count())
+    page.locator(".err-row").first.click()
+    page.wait_for_timeout(280)
+    check("Q20 clicking an error jumps to the file and keeps it open", page.locator(".editor-host").is_visible() and page.locator(".cm-line.cm-studio-error").count() >= 1)
+    shot(page, "19-studio-error")
+    studio_rail(page, "templates")
+    page.locator('[data-template-card="guestbook"] [data-act="load-template-panel"]').click()
+    fr.locator("h1", has_text="Guestbook").wait_for(timeout=15000)
+    page.locator('[data-act="pv-mobile"]').click()
+    page.wait_for_timeout(280)
+    check("Q21 desktop/mobile preview toggle", page.locator(".preview-stage.is-mobile").count() == 1)
+    page.locator('[data-act="pv-desktop"]').click()
+    page.wait_for_timeout(220)
+    w_before = page.locator(".studio-preview-col").bounding_box()["width"]
+    sash = page.locator(".studio-work > .sash--v").bounding_box()
+    sx, sy = sash["x"] + sash["width"] / 2, sash["y"] + sash["height"] / 2
+    page.mouse.move(sx, sy)
+    page.mouse.down()
+    page.mouse.move(sx - 70, sy, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(280)
+    w_after = page.locator(".studio-preview-col").bounding_box()["width"]
+    check("Q22 dragging the sash resizes the preview pane", w_after - w_before > 30, [round(w_before), round(w_after)])
+    studio_rail(page, "templates")
+    dl_dir = SHOTS or ".tmp"
+    os.makedirs(dl_dir, exist_ok=True)
+    zip_path = os.path.join(dl_dir, "export-project.zip")
+    with page.expect_download(timeout=15000) as dl:
+        page.locator('[data-act="export-zip"]').click()
+    dl.value.save_as(zip_path)
+    zf = zipfile.ZipFile(zip_path)
+    names = zf.namelist()
+    check("Q23 export .zip is a valid archive with project files + schema.sql", zf.testzip() is None and "index.php" in names and "db.php" in names and "style.css" in names and "schema.sql" in names and "README.txt" in names, names)
+    schema_txt = zf.read("schema.sql").decode("utf-8")
+    check("Q24 schema.sql is MySQL-compatible DDL with data", "CREATE DATABASE IF NOT EXISTS" in schema_txt and "AUTO_INCREMENT" in schema_txt and "INSERT INTO" in schema_txt, schema_txt[:70].replace("\n", " "))
+    schema_path = os.path.join(dl_dir, "schema.sql")
+    with page.expect_download(timeout=15000) as dl2:
+        page.locator('[data-act="export-schema"]').click()
+    dl2.value.save_as(schema_path)
+    check("Q25 one-click schema.sql export", dl2.value.suggested_filename == "schema.sql" and os.path.getsize(schema_path) > 60, os.path.getsize(schema_path))
+    page.locator('[data-act="settings"]').click()
+    page.wait_for_timeout(240)
+    check("Q26 Studio gear exposes Back to Learning Theater", "Back to Learning Theater" in page.locator(".settings-item").first.inner_text(), page.locator(".settings-item").first.inner_text())
+    page.locator('[data-act="reset-db"]').click()
+    page.wait_for_timeout(700)
+    studio_rail(page, "database")
+    page.wait_for_timeout(300)
+    db_cards = page.locator(".db-card").count()
+    empty_hint = page.locator(".db-empty-hint").count()
+    studio_rail(page, "explorer")
+    page.wait_for_timeout(150)
+    check("Q27 reset clears virtual databases but keeps project files", db_cards == 0 and empty_hint == 1 and page.locator(".tree-file").count() >= 3, [db_cards, empty_hint, page.locator(".tree-file").count()])
+    page.locator('[data-act="settings"]').click()
+    page.wait_for_timeout(240)
+    page.locator('[data-act="open-theater"]').click()
+    page.wait_for_timeout(800)
+    check("Q28 settings gear returns to the Learning Theater", page.locator(".topbar").count() == 1 and page.locator(".workspace").count() == 1 and page.evaluate("() => location.hash") in ("#/", ""), page.evaluate("() => location.hash"))
     page.evaluate("() => window.scrollTo(0, 0)")
     page.wait_for_timeout(300)
 

@@ -6,13 +6,13 @@ import type {
   GateData,
   Language,
   MysqlData,
-  NodeId,
+  ActorKind,
   ResponseData,
   ServerData,
   SessionData,
   SqlData,
 } from '../../engine/types';
-import { filterRemovedLabel, stageLineLabel, tr, ttlLabel, type StrKey } from '../../i18n';
+import { filterRemovedLabel, rowsBadgeLabel, stageLineLabel, tr, ttlLabel, type StrKey } from '../../i18n';
 import { glossAttrs } from '../../glossary';
 import {
   IconBrowser,
@@ -33,6 +33,9 @@ interface NodeFlags {
   __run?: boolean;
   __line?: number | null;
   __lang?: Language;
+  __focus?: boolean;
+  __multiDb?: boolean;
+  __dbIndex?: number;
 }
 
 function langOf(d: NodeFlags): Language {
@@ -49,7 +52,8 @@ function quote(s: string | null | undefined): string {
 }
 
 interface ShellProps {
-  type: NodeId;
+  type: ActorKind;
+  extraClass?: string;
   kicker: string;
   title: string;
   icon: ReactNode;
@@ -61,8 +65,9 @@ interface ShellProps {
   handles?: ReactNode;
 }
 
-function ActorShell({ type, kicker, title, icon, chip, selected, active, spot, children, handles }: ShellProps) {
+function ActorShell({ type, kicker, title, icon, chip, selected, active, spot, extraClass, children, handles }: ShellProps) {
   const cls = ['actor', 'actor--' + type];
+  if (extraClass) cls.push(extraClass);
   if (selected) cls.push('is-selected');
   if (active) cls.push('is-active');
   if (spot) cls.push('is-spot');
@@ -418,10 +423,15 @@ function MysqlNode({ data, selected }: NodeProps) {
 
   const tone = d.status === 'connected' ? 'amber' : d.status === 'failed' ? 'rose' : 'slate';
   const gridCols = columns.map((c) => (c === 'id' ? '26px' : 'minmax(0, 1fr)')).join(' ');
+  const multi = !!d.__multiDb;
+  const expanded = !multi || !!d.__focus;
+  const dbIdx = typeof d.__dbIndex === 'number' ? d.__dbIndex : 0;
+  const identity = (d.var ? d.var + ' · ' : '') + (d.host || 'localhost');
 
   return (
     <ActorShell
       type="mysql"
+      extraClass={(multi ? 'has-db-tone db-tone-' + (dbIdx % 5) : '') + (multi && !expanded ? ' is-collapsed' : '')}
       kicker={tr(lang, 'actorMysqlKicker')}
       title={tr(lang, 'actorMysqlTitle')}
       icon={<IconDatabase size={16} />}
@@ -435,46 +445,64 @@ function MysqlNode({ data, selected }: NodeProps) {
       spot={d.__spot}
       handles={<Handle type="target" position={Position.Left} id="in" className="actor-handle" />}
     >
-      <div className="db-name">
-        <span className="db-dot" />
-        <span className="db-name-text">{d.database || 'demo_app'}</span>
-        <span className="db-table-name">{d.table || 'users'}</span>
-      </div>
-
-      {d.status === 'failed' ? (
-        <div className="db-error">
-          <span className="db-error-head">
-            <IconX size={11} /> {tr(lang, 'mysqlRefused')}
+      {!expanded ? (
+        <div className="db-compact" title={tr(lang, 'dbCompactHint')}>
+          <span className="db-id-pill">{identity}</span>
+          <span className="db-compact-db">
+            {d.database || 'demo_app'} / {d.table || 'users'}
           </span>
-          <span className="db-error-body">{d.error || 'Access denied'}</span>
+          <span className="db-rows-badge">{rowsBadgeLabel(lang, rows.length)}</span>
         </div>
       ) : (
-        <div className="db-table">
-          <div className="db-row db-row--head" style={{ gridTemplateColumns: gridCols }}>
-            {columns.map((c) => (
-              <span className="db-cell" key={c}>
-                {c}
-              </span>
-            ))}
+        <>
+          {multi ? (
+            <div className="db-ident-row">
+              <span className="db-id-pill">{identity}</span>
+              <span className="db-rows-badge">{rowsBadgeLabel(lang, rows.length)}</span>
+            </div>
+          ) : null}
+          <div className="db-name">
+            <span className="db-dot" />
+            <span className="db-name-text">{d.database || 'demo_app'}</span>
+            <span className="db-table-name">{d.table || 'users'}</span>
           </div>
-          {rows.length === 0 ? (
-            <div className="empty-line db-empty">{tr(lang, 'mysqlNoRows')}</div>
+
+          {d.status === 'failed' ? (
+            <div className="db-error">
+              <span className="db-error-head">
+                <IconX size={11} /> {tr(lang, 'mysqlRefused')}
+              </span>
+              <span className="db-error-body">{d.error || 'Access denied'}</span>
+            </div>
           ) : (
-            rows.map((r, i) => (
-              <div
-                className={'db-row' + (String(r.id) === fresh ? ' is-new' : '')}
-                key={r.id != null ? String(r.id) : i}
-                style={{ gridTemplateColumns: gridCols }}
-              >
+            <div className="db-table">
+              <div className="db-row db-row--head" style={{ gridTemplateColumns: gridCols }}>
                 {columns.map((c) => (
-                  <span className="db-cell" key={c} title={r[c] || ''}>
-                    {r[c] == null ? '' : r[c]}
+                  <span className="db-cell" key={c}>
+                    {c}
                   </span>
                 ))}
               </div>
-            ))
+              {rows.length === 0 ? (
+                <div className="empty-line db-empty">{tr(lang, 'mysqlNoRows')}</div>
+              ) : (
+                rows.map((r, i) => (
+                  <div
+                    className={'db-row' + (String(r.id) === fresh ? ' is-new' : '')}
+                    key={r.id != null ? String(r.id) : i}
+                    style={{ gridTemplateColumns: gridCols }}
+                  >
+                    {columns.map((c) => (
+                      <span className="db-cell" key={c} title={r[c] || ''}>
+                        {r[c] == null ? '' : r[c]}
+                      </span>
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
     </ActorShell>
   );
@@ -484,8 +512,9 @@ function ResponseNode({ data, selected }: NodeProps) {
   const d = data as unknown as ResponseData & NodeFlags;
   const lang = langOf(d);
   const lines = d.lines || [];
-  const chipTone = d.halted ? 'rose' : lines.length > 0 ? 'lime' : 'slate';
-  const chipText = d.halted ? tr(lang, 'stHalted') : lines.length > 0 ? d.status + ' OK' : tr(lang, 'stStandby');
+  const redirect = d.redirect || null;
+  const chipTone = d.halted ? 'rose' : lines.length > 0 || redirect ? 'lime' : 'slate';
+  const chipText = d.halted ? tr(lang, 'stHalted') : redirect ? d.status + ' →' : lines.length > 0 ? d.status + ' OK' : tr(lang, 'stStandby');
   return (
     <ActorShell
       type="response"
@@ -504,7 +533,7 @@ function ResponseNode({ data, selected }: NodeProps) {
           <span />
           <span />
         </div>
-        {lines.length === 0 ? (
+        {lines.length === 0 && !redirect ? (
           <div className="empty-line">{tr(lang, 'responseWaiting')}</div>
         ) : (
           <div className="resp-lines">
@@ -513,6 +542,7 @@ function ResponseNode({ data, selected }: NodeProps) {
                 {line}
               </div>
             ))}
+            {redirect ? <div className="resp-redirect">→ {redirect}</div> : null}
           </div>
         )}
       </div>

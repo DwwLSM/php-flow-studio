@@ -1,7 +1,9 @@
-// PHP Flow Studio — C++20 engine core (lexer, tolerant parser, trace VM, SQL sim, explainer)
-// Compiled to wasm32-wasi (reactor) by scripts/build-wasm.sh.
+// PHP Flow Studio — C++23 engine core (lexer, tolerant parser, trace VM, SQL sim, explainer)
+// Compiled to wasm32-wasi (reactor) by scripts/build-wasm.sh (-std=c++23).
 // Single C ABI export: engine_analyze(code, inputsJson) -> JSON (valid until next call).
 #include <string>
+#include <string_view>
+#include <expected>
 #include <vector>
 #include <map>
 #include <unordered_map>
@@ -381,7 +383,7 @@ struct Expr {
   vector<ArrItem> items;
 };
 
-enum class SK { Expr, Echo, If, While, Return, Function, Block };
+enum class SK { Expr, Echo, If, While, Return, Function, Block, Foreach, For, Switch, Break, Continue };
 
 struct Stmt {
   SK kind = SK::Expr;
@@ -390,6 +392,10 @@ struct Stmt {
   int a = -1, b = -1, c = -1;
   vector<int> args;
   vector<int> body;
+  vector<int> inits;      // for: init expressions
+  vector<int> steps;      // for: step expressions
+  vector<int> caseExprs;  // switch: case expressions (-1 = default)
+  vector<int> caseBodies; // switch: block statements per case
   string name;
   vector<string> params;
 };
@@ -507,11 +513,24 @@ struct Parser {
         adv();
         return -1;
       }
-      if (kw == "foreach" || kw == "for" || kw == "switch" || kw == "do" || kw == "try" || kw == "catch" || kw == "class" || kw == "include" || kw == "require" || kw == "global" || kw == "static" || kw == "break" || kw == "continue") {
+      if (kw == "foreach") return parseForeach();
+      if (kw == "for") return parseFor();
+      if (kw == "switch") return parseSwitch();
+      if (kw == "break" || kw == "continue") {
+        int line = curLine();
+        size_t st = cur().start;
+        adv();
+        if (cur().kind == TK::Num) adv();
+        expectSemicolon(line);
+        int s = mkStmt(kw == "break" ? SK::Break : SK::Continue, line, st);
+        stmts[s].end = prev().end;
+        return s;
+      }
+      if (kw == "do" || kw == "try" || kw == "catch" || kw == "class" || kw == "include" || kw == "require" || kw == "global" || kw == "static") {
         err(curLine(), "Unsupported construct: " + kw,
-            "This sandbox simulates if / while / function — " + kw + " isn't supported yet. Try one of the presets for a full tour.",
-            "这个沙箱模拟的是 if / while / function——暂时不支持 " + kw + "。可以先看看预设示例，走一遍完整流程。",
-            "這個沙箱模擬的是 if / while / function——暫時不支援 " + kw + "。可以先看看預設範例，走一遍完整流程。");
+            "This sandbox simulates if / while / for / foreach / switch / function — " + kw + " isn't supported yet. Try one of the presets for a full tour.",
+            "这个沙箱模拟的是 if / while / for / foreach / switch / function——暂时不支持 " + kw + "。可以先看看预设示例，走一遍完整流程。",
+            "這個沙箱模擬的是 if / while / for / foreach / switch / function——暫時不支援 " + kw + "。可以先看看預設範例，走一遍完整流程。");
         adv();
         skipConstruct();
         return -1;
@@ -612,6 +631,111 @@ struct Parser {
     return s;
   }
 
+  int parseForeach() {
+    int line = curLine();
+    size_t st = cur().start;
+    adv();
+    if (!matchOp("(")) err(line, "Expected '(' after foreach", "Add a ( right after foreach — the array and loop variables go inside it.", "在 foreach 后面加一个 (——数组和循环变量写在括号里。", "在 foreach 後面加上一個 (——陣列和迴圈變數寫在括號裡。");
+    int subject = parseExpression();
+    if (!matchKw("as")) err(curLine(), "Expected 'as' in foreach", "foreach needs the word as: foreach ($rows as $row).", "foreach 里需要关键字 as：foreach ($rows as $row)。", "foreach 裡需要關鍵字 as：foreach ($rows as $row)。");
+    // Stored as [valueVar] or [valueVar, keyVar].
+    vector<string> vars;
+    if (cur().kind == TK::Var) {
+      string first = cur().text;
+      adv();
+      if (matchOp("=>")) {
+        if (cur().kind == TK::Var) { vars.push_back(cur().text); vars.push_back(first); adv(); }
+        else err(curLine(), "Expected a variable after =>", "Write the value variable after =>, for example as $key => $value.", "在 => 后面写值变量，例如 as $key => $value。", "在 => 後面寫值變數，例如 as $key => $value。");
+      } else {
+        vars.push_back(first);
+      }
+    } else {
+      err(curLine(), "Expected a loop variable", "Add the loop variable after as, for example as $row.", "在 as 后面加上循环变量，例如 as $row。", "在 as 後面加上迴圈變數，例如 as $row。");
+    }
+    if (!matchOp(")")) err(curLine(), "Expected ')'", "Add ) to close the foreach header on line " + std::to_string(line) + ".", "加一个 ) 闭合第 " + std::to_string(line) + " 行的 foreach 头部。", "加上一個 ) 來關閉第 " + std::to_string(line) + " 行的 foreach 標頭。");
+    int body = -1;
+    if (!atEnd()) body = parseStatement();
+    if (body < 0) body = mkStmt(SK::Block, line, st);
+    int s = mkStmt(SK::Foreach, line, st);
+    stmts[s].a = subject;
+    stmts[s].b = body;
+    stmts[s].params = vars;
+    stmts[s].end = prev().end;
+    return s;
+  }
+
+  int parseFor() {
+    int line = curLine();
+    size_t st = cur().start;
+    adv();
+    if (!matchOp("(")) err(line, "Expected '(' after for", "Add a ( right after for — init; condition; step go inside it.", "在 for 后面加一个 (——初始化、条件、步进写在括号里。", "在 for 後面加上一個 (——初始化、條件、步進寫在括號裡。");
+    int s = mkStmt(SK::For, line, st);
+    if (!isOp(";")) {
+      stmts[s].inits.push_back(parseExpression());
+      while (matchOp(",")) stmts[s].inits.push_back(parseExpression());
+    }
+    if (!matchOp(";")) err(curLine(), "Expected ';'", "The for header needs two semicolons: for ($i = 0; $i < 3; $i++).", "for 头部需要两个分号：for ($i = 0; $i < 3; $i++)。", "for 標頭需要兩個分號：for ($i = 0; $i < 3; $i++)。");
+    if (!isOp(";")) stmts[s].a = parseExpression();
+    if (!matchOp(";")) err(curLine(), "Expected ';'", "The for header needs two semicolons: for ($i = 0; $i < 3; $i++).", "for 头部需要两个分号：for ($i = 0; $i < 3; $i++)。", "for 標頭需要兩個分號：for ($i = 0; $i < 3; $i++)。");
+    if (!isOp(")")) {
+      stmts[s].steps.push_back(parseExpression());
+      while (matchOp(",")) stmts[s].steps.push_back(parseExpression());
+    }
+    if (!matchOp(")")) err(curLine(), "Expected ')'", "Add ) to close the for header on line " + std::to_string(line) + ".", "加一个 ) 闭合第 " + std::to_string(line) + " 行的 for 头部。", "加上一個 ) 來關閉第 " + std::to_string(line) + " 行的 for 標頭。");
+    int body = -1;
+    if (!atEnd()) body = parseStatement();
+    if (body < 0) body = mkStmt(SK::Block, line, st);
+    stmts[s].b = body;
+    stmts[s].end = prev().end;
+    return s;
+  }
+
+  int parseSwitch() {
+    int line = curLine();
+    size_t st = cur().start;
+    adv();
+    if (!matchOp("(")) err(line, "Expected '(' after switch", "Add a ( right after switch — the value to compare goes inside it.", "在 switch 后面加一个 (——要比较的值写在括号里。", "在 switch 後面加上一個 (——要比較的值寫在括號裡。");
+    int subject = parseExpression();
+    if (!matchOp(")")) err(curLine(), "Expected ')'", "Add ) to close the switch header on line " + std::to_string(line) + ".", "加一个 ) 闭合第 " + std::to_string(line) + " 行的 switch 头部。", "加上一個 ) 來關閉第 " + std::to_string(line) + " 行的 switch 標頭。");
+    matchOp("{");
+    int s = mkStmt(SK::Switch, line, st);
+    stmts[s].a = subject;
+    int curBody = -1;
+    size_t guard = 0;
+    while (!atEnd() && !isOp("}") && guard++ < 2000) {
+      if (isKw("case")) {
+        int cline = curLine();
+        size_t cst = cur().start;
+        adv();
+        int ce = parseExpression();
+        if (!matchOp(":")) err(curLine(), "Expected ':' after case", "End each case with a colon: case 1: ... break;", "每个 case 后面要加冒号：case 1: ... break;", "每個 case 後面要加冒號：case 1: ... break;");
+        stmts[s].caseExprs.push_back(ce);
+        curBody = mkStmt(SK::Block, cline, cst);
+        stmts[s].caseBodies.push_back(curBody);
+        continue;
+      }
+      if (isKw("default")) {
+        int cline = curLine();
+        size_t cst = cur().start;
+        adv();
+        if (!matchOp(":")) err(curLine(), "Expected ':' after default", "Write default: to start the default branch.", "写成 default: 来开始默认分支。", "寫成 default: 來開始預設分支。");
+        stmts[s].caseExprs.push_back(-1);
+        curBody = mkStmt(SK::Block, cline, cst);
+        stmts[s].caseBodies.push_back(curBody);
+        continue;
+      }
+      if (curBody < 0) { adv(); continue; }
+      if (matchOp(";")) continue;
+      size_t before = p;
+      int inner = parseStatement();
+      if (inner >= 0) stmts[curBody].body.push_back(inner);
+      if (p == before) adv();
+    }
+    if (!matchOp("}")) err(curLine(), "Missing '}'", "Add a } to close the switch that starts on line " + std::to_string(line) + ".", "加一个 } 闭合第 " + std::to_string(line) + " 行开始的 switch。", "加上一個 } 來關閉第 " + std::to_string(line) + " 行開始的 switch。");
+    stmts[s].end = prev().end;
+    return s;
+  }
+
   int parseFunction() {
     int line = curLine();
     size_t st = cur().start;
@@ -658,7 +782,34 @@ struct Parser {
   }
 
   // ---------- expressions ----------
-  int parseExpression() { return parseAssignment(); }
+  // PHP precedence: "or" < "and" < "=" < "||" < "&&" < ... . Keeping and/or
+  // below assignment is what makes `$conn = new mysqli(...) or die(...)` assign
+  // the connection first and only call die() when the left side is falsy.
+  int parseExpression() { return parseLowOr(); }
+
+  int parseLowOr() {
+    int l = parseLowAnd();
+    while (isKw("or")) {
+      int line = exprs[l].line;
+      size_t st = exprs[l].start;
+      adv();
+      int r = parseLowAnd();
+      l = mkBinary("||", line, st, exprs[r].end, l, r);
+    }
+    return l;
+  }
+
+  int parseLowAnd() {
+    int l = parseAssignment();
+    while (isKw("and")) {
+      int line = exprs[l].line;
+      size_t st = exprs[l].start;
+      adv();
+      int r = parseAssignment();
+      l = mkBinary("&&", line, st, exprs[r].end, l, r);
+    }
+    return l;
+  }
 
   int parseAssignment() {
     int left = parseTernary();
@@ -729,7 +880,7 @@ struct Parser {
 
   int parseOr() {
     int l = parseAnd();
-    while (isOp("||") || isKw("or")) {
+    while (isOp("||")) {
       int line = exprs[l].line;
       size_t st = exprs[l].start;
       adv();
@@ -741,7 +892,7 @@ struct Parser {
 
   int parseAnd() {
     int l = parseEquality();
-    while (isOp("&&") || isKw("and")) {
+    while (isOp("&&")) {
       int line = exprs[l].line;
       size_t st = exprs[l].start;
       adv();
@@ -816,7 +967,7 @@ struct Parser {
   }
 
   int parseUnary() {
-    if (isOp("!") || isOp("-") || isOp("+")) {
+    if (isOp("!") || isOp("-") || isOp("+") || isOp("++") || isOp("--")) {
       string op = cur().text;
       int line = curLine();
       size_t st = cur().start;
@@ -891,7 +1042,8 @@ struct Parser {
         int line = exprs[e].line;
         size_t st = exprs[e].start;
         adv();
-        int idx = parseExpression();
+        int idx = -1;
+        if (!isOp("]")) idx = parseExpression();
         if (!matchOp("]")) err(curLine(), "Expected ']'", "Add ] after the array key to close it.", "在数组键后面加 ] 来闭合。", "在陣列索引鍵後面加上 ] 來關閉。");
         Expr ix;
         ix.kind = EK::Index;
@@ -901,6 +1053,20 @@ struct Parser {
         ix.a = e;
         ix.b = idx;
         exprs.push_back(std::move(ix));
+        e = (int)exprs.size() - 1;
+      } else if (isOp("++") || isOp("--")) {
+        int line = exprs[e].line;
+        size_t st = exprs[e].start;
+        string op = cur().text;
+        adv();
+        Expr u;
+        u.kind = EK::Unary;
+        u.line = line;
+        u.start = st;
+        u.end = prev().end;
+        u.text = "post" + op;
+        u.a = e;
+        exprs.push_back(std::move(u));
         e = (int)exprs.size() - 1;
       } else if (isOp("->")) {
         int line = exprs[e].line;
@@ -1041,6 +1207,24 @@ struct Parser {
         adv();
         return parseArrayLit(")", t.line, t.start);
       }
+      if (low == "password_default") {
+        adv();
+        return mkLit(t.line, t.start, t.end, 1, "2y", 0, false);
+      }
+      if (low == "die" || low == "exit") {
+        bool callNext = p + 1 < toks.size() && toks[p + 1].kind == TK::Op && toks[p + 1].text == "(";
+        if (!callNext) {
+          adv();
+          Expr c;
+          c.kind = EK::Call;
+          c.line = t.line;
+          c.start = t.start;
+          c.end = t.end;
+          c.text = t.text;
+          exprs.push_back(std::move(c));
+          return (int)exprs.size() - 1;
+        }
+      }
       adv();
       Expr e;
       e.kind = EK::Name;
@@ -1086,7 +1270,7 @@ namespace pfs {
 // ---------- runtime values ----------
 struct Arr;
 struct Value {
-  enum VT { Null, Bool, Num, Str, ArrT, Conn, Stmt } t = Null;
+  enum VT { Null, Bool, Num, Str, ArrT, Conn, Stmt, Res } t = Null;
   bool b = false;
   double n = 0;
   string s;
@@ -1108,9 +1292,47 @@ static Value vStr(const string& s) { Value v; v.t = Value::Str; v.s = s; return 
 static Value vArr() { Value v; v.t = Value::ArrT; v.arr = std::make_shared<Arr>(); return v; }
 static Value vArrOf(std::shared_ptr<Arr> a) { Value v; v.t = Value::ArrT; v.arr = a; return v; }
 
-struct DbConn { bool connected = false; bool closed = false; int errno = 0; string error, host, user, db; };
+struct DbTable {
+  string name;
+  vector<string> columns = {"id", "name", "email"};
+  vector<vector<string>> rows;
+  int nextId = 1;
+};
+struct DbConn {
+  string key;     // assignment variable without '$' ("conn"); "" = anonymous
+  string nodeId;  // "mysql:$conn" or "mysql"
+  string var;     // "$conn" or ""
+  bool connected = false;
+  bool closed = false;
+  int errno = 0;
+  string error, host, user, db;
+  std::map<string, DbTable> tables;
+  string currentTable;
+  int lastInsertId = 0;
+  int lastAffected = 0;
+  string status() const {
+    if (closed) return "closed";
+    if (!connected) return "failed";
+    return "connected";
+  }
+};
 struct SqlSlot { bool filled = false; char type = 's'; string value; };
-struct PreparedStmt { int conn = -1; string sql; vector<SqlSlot> slots; bool executed = false; bool closed = false; string table; vector<string> columns; };
+struct QueryResult {
+  vector<string> columns;
+  vector<vector<string>> rows;
+  size_t pos = 0;
+};
+struct PreparedStmt {
+  int conn = -1;
+  string sql;
+  vector<SqlSlot> slots;
+  bool executed = false;
+  bool closed = false;
+  bool hasResult = false;
+  QueryResult result;
+  int affected = 0;
+  int insertId = 0;
+};
 
 struct Bi { string en, zhHans, zhHant; };
 static string biJson(const Bi& b) {
@@ -1301,6 +1523,515 @@ static string quoteDisplay(const string& s) {
   return truncChars(out, 30);
 }
 
+
+// ---------- mini SQL planner + WHERE evaluator (SELECT / INSERT / UPDATE / DELETE) ----------
+enum class SqlKind { Insert, Select, Update, Delete, Other };
+
+struct SqlPlan {
+  SqlKind kind = SqlKind::Other;
+  string table;
+  vector<string> columns; // insert columns / update SET columns / select projection
+  vector<string> values;  // insert values / update SET values
+  string where;
+  bool hasWhere = false;
+  string orderBy;
+  bool orderDesc = false;
+  int limit = -1;
+};
+
+static string stripSqlQuotes(const string& raw) {
+  string t = trimBoth(raw);
+  while (!t.empty() && t.front() == '`') t.erase(t.begin());
+  while (!t.empty() && t.back() == '`') t.pop_back();
+  return t;
+}
+
+static string sqlUnquote(const string& raw) {
+  string s = trimBoth(raw);
+  if (s.size() >= 2 && s.front() == '\'' && s.back() == '\'') {
+    string r;
+    for (size_t i = 1; i + 1 < s.size(); ++i) {
+      char c = s[i];
+      if (c == '\\' && i + 2 < s.size()) {
+        char n = s[i + 1];
+        if (n == '\'' || n == '\\') { r += n; ++i; continue; }
+        if (n == 'n') { r += '\n'; ++i; continue; }
+        if (n == 'r') { r += '\r'; ++i; continue; }
+        if (n == 't') { r += '\t'; ++i; continue; }
+      }
+      if (c == '\'' && i + 2 < s.size() && s[i + 1] == '\'') { r += '\''; ++i; continue; }
+      r += c;
+    }
+    return r;
+  }
+  return s;
+}
+
+static string sqlQuote(const string& v) {
+  string r = "'";
+  for (char c : v) { if (c == '\'') r += "''"; else r += c; }
+  return r + "'";
+}
+
+static string fillSqlPlaceholders(const string& sql, const vector<string>& params) {
+  string out;
+  size_t pi = 0;
+  bool inq = false;
+  for (size_t i = 0; i < sql.size(); ++i) {
+    char c = sql[i];
+    if (inq) {
+      out += c;
+      if (c == '\\' && i + 1 < sql.size()) out += sql[++i];
+      else if (c == '\'') inq = false;
+      continue;
+    }
+    if (c == '\'') { inq = true; out += c; continue; }
+    if (c == '?' && pi < params.size()) { out += sqlQuote(params[pi++]); continue; }
+    out += c;
+  }
+  return out;
+}
+
+static size_t skipSqlWs(const string& s, size_t i) {
+  while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) i++;
+  return i;
+}
+
+static bool sqlKwAt(const string& s, size_t i, const char* kw) {
+  size_t n = std::strlen(kw);
+  if (i + n > s.size()) return false;
+  if (i > 0) { char prev = s[i - 1]; if (isalnum((unsigned char)prev) || prev == '_') return false; }
+  for (size_t k = 0; k < n; ++k) if (tolower((unsigned char)s[i + k]) != tolower((unsigned char)kw[k])) return false;
+  if (i + n < s.size()) { char c = s[i + n]; if (isalnum((unsigned char)c) || c == '_') return false; }
+  return true;
+}
+
+static string readSqlIdent(const string& s, size_t& i) {
+  i = skipSqlWs(s, i);
+  if (i < s.size() && s[i] == '`') {
+    size_t st = ++i;
+    while (i < s.size() && s[i] != '`') i++;
+    string r = s.substr(st, i - st);
+    if (i < s.size()) i++;
+    return r;
+  }
+  size_t st = i;
+  while (i < s.size() && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '.')) i++;
+  return s.substr(st, i - st);
+}
+
+static size_t findTopLevelKw(const string& s, const char* kw, size_t from = 0) {
+  int depth = 0;
+  bool inq = false;
+  for (size_t i = from; i < s.size(); ++i) {
+    char c = s[i];
+    if (inq) { if (c == '\\') i++; else if (c == '\'') inq = false; continue; }
+    if (c == '\'') { inq = true; continue; }
+    if (c == '(') { depth++; continue; }
+    if (c == ')') { depth--; continue; }
+    if (depth == 0 && sqlKwAt(s, i, kw)) return i;
+  }
+  return string::npos;
+}
+
+static vector<string> splitTopLevel(const string& s, char sep, size_t from, size_t to) {
+  vector<string> out;
+  string cur;
+  int depth = 0;
+  bool inq = false;
+  for (size_t i = from; i < to && i < s.size(); ++i) {
+    char c = s[i];
+    if (inq) {
+      cur += c;
+      if (c == '\\' && i + 1 < to) cur += s[++i];
+      else if (c == '\'') inq = false;
+      continue;
+    }
+    if (c == '\'') { inq = true; cur += c; continue; }
+    if (c == '(') depth++;
+    else if (c == ')') depth--;
+    if (c == sep && depth == 0) { out.push_back(trimBoth(cur)); cur.clear(); continue; }
+    cur += c;
+  }
+  if (!trimBoth(cur).empty()) out.push_back(trimBoth(cur));
+  return out;
+}
+
+static vector<string> splitTopLevel(const string& s, char sep) { return splitTopLevel(s, sep, 0, s.size()); }
+
+static std::expected<SqlPlan, string> planSql(const string& rawSql, const vector<string>& params) {
+  string s = trimBoth(rawSql);
+  while (!s.empty() && s.back() == ';') { s.pop_back(); s = trimBoth(s); }
+  if (s.empty()) return std::unexpected(string("the SQL statement is empty"));
+  string filled = fillSqlPlaceholders(s, params);
+  SqlPlan p;
+  size_t i = skipSqlWs(filled, 0);
+  if (sqlKwAt(filled, i, "insert")) {
+    p.kind = SqlKind::Insert;
+    size_t into = findTopLevelKw(filled, "into", i);
+    if (into == string::npos) return std::unexpected(string("INSERT needs INTO <table>"));
+    size_t pos = into + 4;
+    p.table = stripSqlQuotes(readSqlIdent(filled, pos));
+    if (p.table.empty()) return std::unexpected(string("INSERT needs a table name"));
+    pos = skipSqlWs(filled, pos);
+    if (pos < filled.size() && filled[pos] == '(') {
+      int depth = 0;
+      size_t j = pos;
+      bool inq = false;
+      for (; j < filled.size(); ++j) {
+        char c = filled[j];
+        if (inq) { if (c == '\\') j++; else if (c == '\'') inq = false; continue; }
+        if (c == '\'') { inq = true; continue; }
+        if (c == '(') depth++;
+        else if (c == ')') { depth--; if (depth == 0) break; }
+      }
+      if (j >= filled.size()) return std::unexpected(string("INSERT column list is missing )"));
+      for (auto& c : splitTopLevel(filled, ',', pos + 1, j)) p.columns.push_back(stripSqlQuotes(c));
+      pos = j + 1;
+    }
+    size_t vals = findTopLevelKw(filled, "values", pos);
+    if (vals == string::npos) return std::unexpected(string("INSERT needs VALUES (...)"));
+    size_t lp = filled.find('(', vals);
+    if (lp == string::npos) return std::unexpected(string("INSERT needs VALUES (...)"));
+    int depth = 0;
+    size_t rp = string::npos;
+    bool inq = false;
+    for (size_t j = lp; j < filled.size(); ++j) {
+      char c = filled[j];
+      if (inq) { if (c == '\\') j++; else if (c == '\'') inq = false; continue; }
+      if (c == '\'') { inq = true; continue; }
+      if (c == '(') depth++;
+      else if (c == ')') { depth--; if (depth == 0) { rp = j; break; } }
+    }
+    if (rp == string::npos) return std::unexpected(string("INSERT values list is missing )"));
+    for (auto& v : splitTopLevel(filled, ',', lp + 1, rp)) p.values.push_back(sqlUnquote(v));
+    if (p.columns.empty()) return std::unexpected(string("INSERT needs a column list here, e.g. INSERT INTO users (name, email) VALUES (...)"));
+    if (p.columns.size() != p.values.size()) return std::unexpected(string("INSERT has " + std::to_string(p.columns.size()) + " column(s) but " + std::to_string(p.values.size()) + " value(s)"));
+    return p;
+  }
+  if (sqlKwAt(filled, i, "select")) {
+    p.kind = SqlKind::Select;
+    size_t from = findTopLevelKw(filled, "from", i);
+    if (from == string::npos) return std::unexpected(string("SELECT needs FROM <table>"));
+    string proj = trimBoth(filled.substr(i + 6, from - i - 6));
+    if (proj != "*") for (auto& c : splitTopLevel(proj, ',')) p.columns.push_back(stripSqlQuotes(c));
+    size_t pos = from + 4;
+    p.table = stripSqlQuotes(readSqlIdent(filled, pos));
+    if (p.table.empty()) return std::unexpected(string("SELECT needs a table name after FROM"));
+    size_t where = findTopLevelKw(filled, "where", pos);
+    size_t order = findTopLevelKw(filled, "order", pos);
+    size_t limit = findTopLevelKw(filled, "limit", pos);
+    auto nextAfter = [&](size_t at) -> size_t {
+      size_t e = filled.size();
+      if (where != string::npos && where > at) e = std::min(e, where);
+      if (order != string::npos && order > at) e = std::min(e, order);
+      if (limit != string::npos && limit > at) e = std::min(e, limit);
+      return e;
+    };
+    if (where != string::npos) {
+      p.hasWhere = true;
+      size_t e = nextAfter(where);
+      p.where = trimBoth(filled.substr(where + 5, e - where - 5));
+      if (p.where.empty()) return std::unexpected(string("WHERE needs a condition"));
+    }
+    if (order != string::npos) {
+      size_t e = nextAfter(order);
+      string clause = trimBoth(filled.substr(order + 5, e - order - 5));
+      if (clause.size() >= 2 && lower(clause.substr(0, 2)) == "by") clause = trimBoth(clause.substr(2));
+      bool desc = false;
+      size_t sp = clause.rfind(' ');
+      if (sp != string::npos) {
+        string last = lower(trimBoth(clause.substr(sp + 1)));
+        if (last == "desc") { desc = true; clause = trimBoth(clause.substr(0, sp)); }
+        else if (last == "asc") { clause = trimBoth(clause.substr(0, sp)); }
+      }
+      p.orderBy = stripSqlQuotes(clause);
+      p.orderDesc = desc;
+    }
+    if (limit != string::npos) {
+      string rest = trimBoth(filled.substr(limit + 5));
+      p.limit = std::atoi(rest.c_str());
+      if (p.limit < 0) p.limit = 0;
+    }
+    return p;
+  }
+  if (sqlKwAt(filled, i, "update")) {
+    p.kind = SqlKind::Update;
+    size_t pos = i + 6;
+    p.table = stripSqlQuotes(readSqlIdent(filled, pos));
+    if (p.table.empty()) return std::unexpected(string("UPDATE needs a table name"));
+    size_t set = findTopLevelKw(filled, "set", pos);
+    if (set == string::npos) return std::unexpected(string("UPDATE needs SET column = value"));
+    size_t where = findTopLevelKw(filled, "where", set);
+    string setStr = trimBoth(filled.substr(set + 3, (where == string::npos ? filled.size() : where) - set - 3));
+    for (auto& item : splitTopLevel(setStr, ',')) {
+      size_t eq = string::npos;
+      bool inq = false;
+      for (size_t k = 0; k < item.size(); ++k) {
+        char c = item[k];
+        if (inq) { if (c == '\\') k++; else if (c == '\'') inq = false; continue; }
+        if (c == '\'') { inq = true; continue; }
+        if (c == '=') { eq = k; break; }
+      }
+      if (eq == string::npos) return std::unexpected(string("UPDATE SET items look like column = value"));
+      p.columns.push_back(stripSqlQuotes(trimBoth(item.substr(0, eq))));
+      p.values.push_back(sqlUnquote(item.substr(eq + 1)));
+    }
+    if (where != string::npos) {
+      p.hasWhere = true;
+      p.where = trimBoth(filled.substr(where + 5));
+      if (p.where.empty()) return std::unexpected(string("WHERE needs a condition"));
+    }
+    return p;
+  }
+  if (sqlKwAt(filled, i, "delete")) {
+    p.kind = SqlKind::Delete;
+    size_t from = findTopLevelKw(filled, "from", i);
+    if (from == string::npos) return std::unexpected(string("DELETE needs FROM <table>"));
+    size_t pos = from + 4;
+    p.table = stripSqlQuotes(readSqlIdent(filled, pos));
+    if (p.table.empty()) return std::unexpected(string("DELETE needs a table name"));
+    size_t where = findTopLevelKw(filled, "where", pos);
+    if (where != string::npos) {
+      p.hasWhere = true;
+      p.where = trimBoth(filled.substr(where + 5));
+      if (p.where.empty()) return std::unexpected(string("WHERE needs a condition"));
+    }
+    return p;
+  }
+  return std::unexpected(string("only SELECT, INSERT, UPDATE and DELETE are simulated"));
+}
+
+// WHERE clauses: OR < AND < NOT < comparisons / LIKE / IN / IS NULL, parentheses allowed.
+struct SqlVal {
+  int t = 0; // 0 null, 1 string, 2 number
+  string s;
+  double n = 0;
+};
+
+struct WhereCtx {
+  const vector<string>& columns;
+  const vector<string>& row;
+};
+
+struct WhereParser {
+  const string& s;
+  WhereCtx& ctx;
+  size_t i = 0;
+  bool bad = false;
+
+  WhereParser(const string& src, WhereCtx& c) : s(src), ctx(c) {}
+
+  void ws() { i = skipSqlWs(s, i); }
+  bool kw(const char* w) {
+    ws();
+    size_t n = std::strlen(w);
+    if (i + n > s.size()) return false;
+    for (size_t k = 0; k < n; ++k) if (tolower((unsigned char)s[i + k]) != tolower((unsigned char)w[k])) return false;
+    if (i + n < s.size()) { char c = s[i + n]; if (isalnum((unsigned char)c) || c == '_') return false; }
+    i += n;
+    return true;
+  }
+  bool eat(char c) { ws(); if (i < s.size() && s[i] == c) { i++; return true; } return false; }
+
+  SqlVal operand() {
+    ws();
+    SqlVal v;
+    if (i >= s.size()) { bad = true; return v; }
+    if (s[i] == '\'') {
+      size_t st = i++;
+      while (i < s.size()) {
+        if (s[i] == '\\' && i + 1 < s.size()) { i += 2; continue; }
+        if (s[i] == '\'') { i++; break; }
+        i++;
+      }
+      v.t = 1;
+      v.s = sqlUnquote(s.substr(st, i - st));
+      return v;
+    }
+    if (s[i] == '?') { i++; v.t = 1; v.s = ""; return v; }
+    if (isdigit((unsigned char)s[i]) || ((s[i] == '-' || s[i] == '+') && i + 1 < s.size() && isdigit((unsigned char)s[i + 1]))) {
+      size_t st = i;
+      if (s[i] == '-' || s[i] == '+') i++;
+      while (i < s.size() && (isdigit((unsigned char)s[i]) || s[i] == '.')) i++;
+      v.t = 2;
+      v.n = std::strtod(s.substr(st, i - st).c_str(), nullptr);
+      v.s = s.substr(st, i - st);
+      return v;
+    }
+    if (s[i] == '`') {
+      size_t st = i++;
+      while (i < s.size() && s[i] != '`') i++;
+      string name = s.substr(st + 1, i - st - 1);
+      if (i < s.size()) i++;
+      size_t dot = name.rfind('.');
+      if (dot != string::npos) name = name.substr(dot + 1);
+      v.t = 1;
+      v.s = colValue(name);
+      return v;
+    }
+    if (isalpha((unsigned char)s[i]) || s[i] == '_') {
+      size_t st = i;
+      while (i < s.size() && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '.')) i++;
+      string name = s.substr(st, i - st);
+      if (lower(name) == "null") { v.t = 0; return v; }
+      size_t dot = name.rfind('.');
+      if (dot != string::npos) name = name.substr(dot + 1);
+      v.t = 1;
+      v.s = colValue(name);
+      return v;
+    }
+    bad = true;
+    return v;
+  }
+
+  string colValue(const string& name) {
+    string ln = lower(name);
+    for (size_t k = 0; k < ctx.columns.size(); ++k) {
+      if (lower(ctx.columns[k]) == ln) return k < ctx.row.size() ? ctx.row[k] : "";
+    }
+    return "";
+  }
+
+  static bool likeMatch(const string& text, const string& pat) {
+    // case-insensitive SQL LIKE with % and _
+    auto lowerStr = [](const string& x) { string r = x; for (char& c : r) c = (char)tolower((unsigned char)c); return r; };
+    string t = lowerStr(text), p = lowerStr(pat);
+    size_t ti = 0, pi = 0, star = string::npos, mark = 0;
+    while (ti < t.size()) {
+      if (pi < p.size() && (p[pi] == '_' || p[pi] == t[ti])) { ti++; pi++; }
+      else if (pi < p.size() && p[pi] == '%') { star = pi++; mark = ti; }
+      else if (star != string::npos) { pi = star + 1; ti = ++mark; }
+      else return false;
+    }
+    while (pi < p.size() && p[pi] == '%') pi++;
+    return pi == p.size();
+  }
+
+  static int cmpVals(const SqlVal& a, const SqlVal& b) {
+    if (a.t == 0 || b.t == 0) return (a.t == 0 && b.t == 0) ? 0 : 99;
+    if (a.t == 2 && b.t == 2) return a.n < b.n ? -1 : (a.n > b.n ? 1 : 0);
+    if (a.t == 2 || b.t == 2) {
+      const SqlVal& x = a.t == 2 ? a : b;
+      const SqlVal& y = a.t == 2 ? b : a;
+      if (isNumericStr(y.s)) { double yn = std::strtod(y.s.c_str(), nullptr); int c = x.n < yn ? -1 : (x.n > yn ? 1 : 0); return a.t == 2 ? c : -c; }
+    }
+    string x = lower(a.s), y = lower(b.s);
+    return x < y ? -1 : (x > y ? 1 : 0);
+  }
+
+  bool compare(const SqlVal& a, const string& op, const SqlVal& b) {
+    if (op == "isnull") return a.t == 0;
+    if (op == "notnull") return a.t != 0;
+    if (op == "like" || op == "notlike") {
+      bool m = a.t != 0 && b.t != 0 && likeMatch(a.s, b.s);
+      return op == "like" ? m : !m;
+    }
+    if (op == "in" || op == "notin") return false;
+    if (a.t == 0 || b.t == 0) return false;
+    int c = cmpVals(a, b);
+    if (op == "=") return c == 0;
+    if (op == "!=") return c != 0;
+    if (op == "<") return c < 0;
+    if (op == "<=") return c <= 0;
+    if (op == ">") return c > 0;
+    if (op == ">=") return c >= 0;
+    return false;
+  }
+
+  bool primary() {
+    ws();
+    if (isOpParen()) {
+      i++;
+      bool v = parseOr();
+      if (!eat(')')) bad = true;
+      return v;
+    }
+    SqlVal left = operand();
+    ws();
+    if (kw("is")) {
+      bool neg = kw("not");
+      if (kw("null")) return compare(left, neg ? "notnull" : "isnull", left);
+      bad = true;
+      return false;
+    }
+    bool neg = false;
+    if (kw("not")) { neg = true; ws(); }
+    if (kw("like")) { SqlVal r = operand(); return compare(left, neg ? "notlike" : "like", r); }
+    if (kw("in")) {
+      if (!eat('(')) { bad = true; return false; }
+      bool found = false;
+      while (true) {
+        ws();
+        if (i < s.size() && s[i] == ')') { i++; break; }
+        SqlVal r = operand();
+        if (compare(left, "=", r)) found = true;
+        ws();
+        if (i < s.size() && s[i] == ',') { i++; continue; }
+        if (i < s.size() && s[i] == ')') { i++; break; }
+        bad = true;
+        break;
+      }
+      return neg ? !found : found;
+    }
+    ws();
+    static const char* ops[] = {"!=", "<>", "<=", ">=", "=", "<", ">"};
+    string op;
+    for (auto* o : ops) {
+      size_t n = std::strlen(o);
+      if (i + n <= s.size() && s.compare(i, n, o) == 0) { op = o; i += n; break; }
+    }
+    if (op.empty()) { bad = true; return left.t != 0; }
+    if (op == "<>") op = "!=";
+    if (op == "==") op = "=";
+    SqlVal right = operand();
+    return compare(left, op, right);
+  }
+
+  bool isOpParen() { ws(); return i < s.size() && s[i] == '('; }
+
+  bool parseNot() {
+    ws();
+    if (kw("not")) return !parseNot();
+    return primary();
+  }
+
+  bool parseAnd() {
+    bool v = parseNot();
+    while (kw("and")) { bool r = parseNot(); v = v && r; }
+    return v;
+  }
+
+  bool parseOr() {
+    bool v = parseAnd();
+    while (kw("or")) { bool r = parseAnd(); v = v || r; }
+    return v;
+  }
+};
+
+static bool evalWhere(const string& where, const vector<string>& columns, const vector<string>& row) {
+  if (trimBoth(where).empty()) return true;
+  WhereCtx ctx{columns, row};
+  WhereParser p(where, ctx);
+  bool v = p.parseOr();
+  return p.bad ? false : v;
+}
+
+// Deterministic stand-in for password_hash(): lets password_verify() round-trip inside a lesson.
+static string simPasswordHash(const string& pw) {
+  uint64_t h1 = 1469598103934665603ULL, h2 = 0x9e3779b97f4a7c15ULL;
+  string salted = "php-flow-studio:" + pw;
+  for (unsigned char c : salted) {
+    h1 ^= c;
+    h1 *= 1099511628211ULL;
+    h2 = (h2 ^ (uint64_t)c) * 0xff51afd7ed558ccdULL;
+    h2 ^= h2 >> 33;
+  }
+  char buf[96];
+  snprintf(buf, sizeof(buf), "$2y$10$%016llx%016llx", (unsigned long long)h1, (unsigned long long)h2);
+  return string(buf);
+}
+
 struct Engine {
   const string& code;
   Parser& P;
@@ -1320,15 +2051,7 @@ struct Engine {
   vector<FilterStage> filterStages;
   vector<GateCheck> gateChecks;
 
-  // mock database
-  string dbName = "demo_app";
-  string dbTable = "users";
-  vector<string> dbColumns = {"id", "name", "email"};
-  vector<vector<string>> dbRows;
-  string dbStatus = "idle";
-  string dbError;
-
-  // sql node
+  // sql node — the most recently prepared / bound / executed statement
   bool sqlSpawned = false;
   string sqlText;
   vector<SqlSlot> sqlSlots;
@@ -1340,10 +2063,14 @@ struct Engine {
   bool responseHalted = false;
   bool headersSent = false;
   string serverStatus = "idle";
+  int responseStatus = 200;
+  string responseRedirect;
 
   // objects + scopes
   vector<DbConn> conns;
   vector<PreparedStmt> stmts;
+  vector<QueryResult> results;
+  string pendingConnKey;
   std::map<string, int> funcs;
   vector<std::map<string, Value>> scopes;
 
@@ -1355,7 +2082,7 @@ struct Engine {
   int lastLine = 1;
 
   // signals
-  enum Sig { SNone, SDie, SError, SReturn } sig = SNone;
+  enum Sig { SNone, SDie, SError, SReturn, SBreak, SContinue } sig = SNone;
   Value returnValue;
   string dieMessage;
 
@@ -1385,13 +2112,19 @@ struct Engine {
     noteNode(from);
     noteNode(to);
   }
+  static string connNodeId(const string& key) { return key.empty() ? string("mysql") : "mysql:$" + key; }
+  static string connEdgeId(const string& prefix, const string& key) { return key.empty() ? prefix : prefix + ":" + key; }
+  static string connVarLabel(const DbConn& c) { return c.var.empty() ? c.nodeId : c.var; }
   void edgeEnds(const string& edge, string& from, string& to) {
-    if (edge == "http") { from = "browser"; to = "server"; }
-    else if (edge == "gate-server") { from = "gate"; to = "server"; }
-    else if (edge == "db-link") { from = "server"; to = "mysql"; }
-    else if (edge == "prepare-link") { from = "server"; to = "sql"; }
-    else if (edge == "exec-link") { from = "sql"; to = "mysql"; }
-    else if (edge == "response-link") { from = "server"; to = "response"; }
+    std::string_view ev(edge);
+    if (ev == "http") { from = "browser"; to = "server"; }
+    else if (ev == "gate-server") { from = "gate"; to = "server"; }
+    else if (ev == "db-link") { from = "server"; to = "mysql"; }
+    else if (ev == "prepare-link") { from = "server"; to = "sql"; }
+    else if (ev == "exec-link") { from = "sql"; to = "mysql"; }
+    else if (ev == "response-link") { from = "server"; to = "response"; }
+    else if (ev.starts_with("db-link:")) { from = "server"; to = "mysql:$" + edge.substr(8); }
+    else if (ev.starts_with("exec-link:")) { from = "sql"; to = "mysql:$" + edge.substr(10); }
     else { from = ""; to = ""; }
   }
   void emitPacket(const string& edge, const Bi& label, const string& tone, const string& dir) {
@@ -1430,6 +2163,7 @@ struct Engine {
       case Value::Num: return dtoa(v.n);
       case Value::Str: return v.s;
       case Value::ArrT: return "Array";
+      case Value::Res: return "mysqli_result";
       default: return "Object";
     }
   }
@@ -1467,8 +2201,9 @@ struct Engine {
       case Value::ArrT: return "Array";
       case Value::Conn: return "mysqli";
       case Value::Stmt: return "mysqli_stmt";
+      case Value::Res: return "mysqli_result";
     }
-    return "null";
+    std::unreachable();
   }
   static bool strictEq(const Value& a, const Value& b) {
     if (a.t != b.t) {
@@ -1597,24 +2332,41 @@ struct Engine {
   }
   string jsonSql() { return "{\"kind\":\"sql\"," + sqlCore() + "}"; }
   string sqlPartial() { return "{" + sqlCore() + "}"; }
-  string mysqlCore() {
+  static const DbTable* currentTableOf(const DbConn& c) {
+    if (!c.currentTable.empty()) {
+      auto it = c.tables.find(c.currentTable);
+      if (it != c.tables.end()) return &it->second;
+    }
+    if (!c.tables.empty()) return &c.tables.begin()->second;
+    return nullptr;
+  }
+  string mysqlCoreOf(const DbConn& c) {
+    const DbTable* t = currentTableOf(c);
+    string tname = t ? t->name : string("users");
+    vector<string> cols = t ? t->columns : vector<string>{"id", "name", "email"};
     string rows = "[";
-    for (size_t i = 0; i < dbRows.size(); ++i) {
-      if (i) rows += ",";
-      rows += "{";
-      for (size_t c = 0; c < dbColumns.size(); ++c) {
-        if (c) rows += ",";
-        rows += jq(dbColumns[c]) + ":" + jq(c < dbRows[i].size() ? dbRows[i][c] : "");
+    if (t) {
+      for (size_t i = 0; i < t->rows.size(); ++i) {
+        if (i) rows += ",";
+        rows += "{";
+        for (size_t k = 0; k < cols.size(); ++k) {
+          if (k) rows += ",";
+          rows += jq(cols[k]) + ":" + jq(k < t->rows[i].size() ? t->rows[i][k] : "");
+        }
+        rows += "}";
       }
-      rows += "}";
     }
     rows += "]";
-    return "\"database\":" + jq(dbName) + ",\"table\":" + jq(dbTable) + ",\"columns\":" + jsonStrArray(dbColumns) + ",\"rows\":" + rows + ",\"status\":" + jq(dbStatus) + ",\"error\":" + (dbError.empty() ? string("null") : jq(dbError));
+    return "\"var\":" + jq(c.var) + ",\"host\":" + jq(c.host) + ",\"database\":" + jq(c.db.empty() ? "demo_app" : c.db) + ",\"table\":" + jq(tname) + ",\"columns\":" + jsonStrArray(cols) + ",\"rows\":" + rows + ",\"status\":" + jq(c.status()) + ",\"error\":" + (c.error.empty() ? string("null") : jq(c.error));
   }
-  string jsonMysql() { return "{\"kind\":\"mysql\"," + mysqlCore() + "}"; }
-  string mysqlPartial() { return "{" + mysqlCore() + "}"; }
+  string jsonMysqlOf(const DbConn& c) { return "{\"kind\":\"mysql\"," + mysqlCoreOf(c) + "}"; }
+  string mysqlPartialOf(const DbConn& c) { return "{" + mysqlCoreOf(c) + "}"; }
+  void emitDbSync(const DbConn& c) {
+    if (!spawned[c.nodeId]) emitSpawn(c.nodeId, jsonMysqlOf(c));
+    else emitUpdate(c.nodeId, mysqlPartialOf(c));
+  }
   string responseCore() {
-    return "\"status\":200,\"lines\":" + jsonStrArray(outputs) + ",\"halted\":" + jbool(responseHalted);
+    return "\"status\":" + jint(responseStatus) + ",\"lines\":" + jsonStrArray(outputs) + ",\"halted\":" + jbool(responseHalted) + ",\"redirect\":" + (responseRedirect.empty() ? string("null") : jq(responseRedirect));
   }
   string responsePartial() { return "{" + responseCore() + "}"; }
   string jsonResponse() { return "{\"kind\":\"response\"," + responseCore() + "}"; }
@@ -1668,30 +2420,123 @@ struct Engine {
   Value callUserFunction(int fstmt, vector<Value>& argv, int line);
 
   // ---------- node side-effect helpers ----------
-  void ensureTable(const string& table, const vector<string>& cols) {
-    if (!table.empty()) dbTable = table;
-    if (!cols.empty()) {
+  DbTable& ensureTable(DbConn& c, const string& table, const vector<string>& cols) {
+    string tname = table.empty() ? (c.currentTable.empty() ? string("users") : c.currentTable) : table;
+    auto it = c.tables.find(tname);
+    if (it == c.tables.end()) {
+      DbTable t;
+      t.name = tname;
       vector<string> cs;
       cs.push_back("id");
-      for (auto& c : cols) {
-        string t = trimCopy(c);
-        while (!t.empty() && t.front() == '`') t.erase(t.begin());
-        while (!t.empty() && t.back() == '`') t.pop_back();
-        if (!t.empty() && t != "id") cs.push_back(t);
+      for (auto& col : cols) {
+        string x = trimCopy(col);
+        while (!x.empty() && x.front() == '`') x.erase(x.begin());
+        while (!x.empty() && x.back() == '`') x.pop_back();
+        if (!x.empty() && x != "id" && std::find(cs.begin(), cs.end(), x) == cs.end()) cs.push_back(x);
       }
-      if (cs.size() > 1) dbColumns = cs;
+      t.columns = cs;
+      it = c.tables.emplace(tname, t).first;
     }
+    c.currentTable = tname;
+    return it->second;
   }
-  void insertRow(const string& table, const vector<string>& cols, const vector<string>& vals) {
-    ensureTable(table, cols);
-    vector<string> row;
-    row.push_back(std::to_string(dbRows.size() + 1));
-    for (size_t c = 1; c < dbColumns.size(); ++c) {
-      int idx = -1;
-      for (size_t i = 0; i < cols.size(); ++i) if (trimCopy(cols[i]) == dbColumns[c]) idx = (int)i;
-      row.push_back(idx >= 0 && idx < (int)vals.size() ? vals[idx] : "");
+  void insertRow(DbConn& c, const string& table, const vector<string>& cols, const vector<string>& vals) {
+    DbTable& t = ensureTable(c, table, cols);
+    vector<string> row(t.columns.size(), "");
+    if (!t.columns.empty() && t.columns[0] == "id") row[0] = std::to_string(t.nextId++);
+    for (size_t i = 0; i < cols.size() && i < vals.size(); ++i) {
+      string col = trimCopy(cols[i]);
+      while (!col.empty() && col.front() == '`') col.erase(col.begin());
+      while (!col.empty() && col.back() == '`') col.pop_back();
+      for (size_t k = 0; k < t.columns.size(); ++k) {
+        if (t.columns[k] == col) {
+          row[k] = vals[i];
+          if (k == 0 && isNumericStr(vals[i])) { int n = std::atoi(vals[i].c_str()); if (n >= t.nextId) t.nextId = n + 1; }
+          break;
+        }
+      }
     }
-    dbRows.push_back(row);
+    t.rows.push_back(row);
+  }
+  bool applyPlan(DbConn& c, const SqlPlan& plan, QueryResult* outResult, int& affected, int& insertId) {
+    affected = 0;
+    insertId = 0;
+    if (plan.kind == SqlKind::Insert) {
+      DbTable& t = ensureTable(c, plan.table, plan.columns);
+      insertRow(c, plan.table, plan.columns, plan.values);
+      affected = 1;
+      insertId = t.nextId - 1;
+      return true;
+    }
+    if (plan.kind == SqlKind::Select) {
+      auto it = c.tables.find(plan.table);
+      const DbTable* t = it == c.tables.end() ? nullptr : &it->second;
+      c.currentTable = plan.table;
+      vector<string> cols = t ? t->columns : vector<string>{"id", "name", "email"};
+      vector<string> proj;
+      if (plan.columns.empty()) proj = cols;
+      else for (auto& pc : plan.columns) { if (pc == "*") { for (auto& cc : cols) proj.push_back(cc); } else proj.push_back(pc); }
+      vector<size_t> idx;
+      for (auto& pc : proj) {
+        size_t f = cols.size();
+        for (size_t k = 0; k < cols.size(); ++k) if (lower(cols[k]) == lower(pc)) { f = k; break; }
+        if (f == cols.size()) return false;
+        idx.push_back(f);
+      }
+      QueryResult qr;
+      qr.columns = proj;
+      if (t) {
+        vector<vector<string>> matched;
+        for (auto& r : t->rows) if (!plan.hasWhere || evalWhere(plan.where, cols, r)) matched.push_back(r);
+        if (!plan.orderBy.empty()) {
+          size_t oi = cols.size();
+          for (size_t k = 0; k < cols.size(); ++k) if (lower(cols[k]) == lower(plan.orderBy)) { oi = k; break; }
+          if (oi < cols.size()) {
+            std::stable_sort(matched.begin(), matched.end(), [&](const vector<string>& a, const vector<string>& b) {
+              const string av = oi < a.size() ? a[oi] : string();
+              const string bv = oi < b.size() ? b[oi] : string();
+              int cmp;
+              if (isNumericStr(av) && isNumericStr(bv)) { double x = std::strtod(av.c_str(), nullptr), y = std::strtod(bv.c_str(), nullptr); cmp = x < y ? -1 : (x > y ? 1 : 0); }
+              else cmp = av < bv ? -1 : (av > bv ? 1 : 0);
+              return plan.orderDesc ? cmp > 0 : cmp < 0;
+            });
+          }
+        }
+        if (plan.limit >= 0 && (int)matched.size() > plan.limit) matched.resize((size_t)plan.limit);
+        for (auto& r : matched) { vector<string> o; for (size_t k : idx) o.push_back(k < r.size() ? r[k] : ""); qr.rows.push_back(o); }
+      }
+      affected = (int)qr.rows.size();
+      if (outResult) *outResult = qr;
+      return true;
+    }
+    if (plan.kind == SqlKind::Update) {
+      auto it = c.tables.find(plan.table);
+      if (it == c.tables.end()) return true;
+      DbTable& t = it->second;
+      c.currentTable = plan.table;
+      for (auto& r : t.rows) {
+        if (plan.hasWhere && !evalWhere(plan.where, t.columns, r)) continue;
+        for (size_t k = 0; k < plan.columns.size() && k < plan.values.size(); ++k) {
+          for (size_t ci = 0; ci < t.columns.size(); ++ci) if (lower(t.columns[ci]) == lower(plan.columns[k])) r[ci] = plan.values[k];
+        }
+        affected++;
+      }
+      return true;
+    }
+    if (plan.kind == SqlKind::Delete) {
+      auto it = c.tables.find(plan.table);
+      if (it == c.tables.end()) return true;
+      DbTable& t = it->second;
+      c.currentTable = plan.table;
+      vector<vector<string>> kept;
+      for (auto& r : t.rows) {
+        if (!plan.hasWhere || evalWhere(plan.where, t.columns, r)) { affected++; continue; }
+        kept.push_back(r);
+      }
+      t.rows = kept;
+      return true;
+    }
+    return false;
   }
 
   void pushFilterStage(const string& fn, const string& raw, const string& out, int line) {
@@ -1784,6 +2629,20 @@ struct Engine {
         return a;
       }
       case EK::Unary: {
+        if (x.text == "++" || x.text == "--" || x.text == "post++" || x.text == "post--") {
+          bool inc = x.text.find("++") != string::npos;
+          bool post = x.text.rfind("post", 0) == 0;
+          Expr& tgt = P.exprs[x.a];
+          if (tgt.kind == EK::Var) {
+            Value old = getVar(tgt.text);
+            Value nv = vNum(toNum(old) + (inc ? 1 : -1));
+            setVar(tgt.text, nv);
+            writeVar("$" + tgt.text, formatValue(nv));
+            return post ? old : nv;
+          }
+          runtimeError(x.line, "`++` / `--` only works on a variable in this sandbox.", "沙箱里的 `++` / `--` 只能用在变量上。", "沙箱裡的 `++` / `--` 只能用於變數。");
+          return vNull();
+        }
         Value v = eval(x.a);
         if (sig != SNone) return vNull();
         if (x.text == "!") return vBool(!isTruthy(v));
@@ -1879,17 +2738,35 @@ struct Engine {
   Value evalProp(Expr& x) {
     Value obj = eval(x.a);
     if (sig != SNone) return vNull();
+    string p = lower(x.text);
     if (obj.t == Value::Conn) {
       DbConn& c = conns[obj.obj];
-      string p = lower(x.text);
       if (p == "connect_error") return c.connected ? vNull() : vStr(c.error);
       if (p == "connect_errno") return vNum(c.connected ? 0 : c.errno);
+      if (p == "insert_id") return vNum(c.lastInsertId);
+      if (p == "affected_rows") return vNum(c.lastAffected);
+      if (p == "error") return vStr(c.error);
+      if (p == "errno") return vNum(c.errno);
+      return vNull();
+    }
+    if (obj.t == Value::Stmt) {
+      PreparedStmt& st = stmts[obj.obj];
+      if (p == "insert_id") return vNum(st.insertId);
+      if (p == "affected_rows") return vNum(st.affected);
+      if (p == "error") return vStr("");
+      if (p == "errno") return vNum(0);
+      return vNull();
+    }
+    if (obj.t == Value::Res) {
+      QueryResult& r = results[obj.obj];
+      if (p == "num_rows") return vNum((double)r.rows.size());
+      if (p == "field_count") return vNum((double)r.columns.size());
       return vNull();
     }
     runtimeError(x.line,
-      "Property `->" + x.text + "` isn't simulated for this value. This sandbox only knows mysqli's `connect_error` and `connect_errno`.",
-      "这个值没有 `->" + x.text + "` 属性。沙箱里只模拟了 mysqli 的 `connect_error` 和 `connect_errno`。",
-      "這個值沒有 `->" + x.text + "` 屬性。沙箱裡只模擬了 mysqli 的 `connect_error` 和 `connect_errno`。");
+      "Property `->" + x.text + "` isn't simulated for this value. MySQLi objects expose connect_error, errno, error, insert_id and affected_rows (and num_rows on results).",
+      "这个值没有 `->" + x.text + "` 属性。MySQLi 对象支持 connect_error、errno、error、insert_id、affected_rows（结果对象支持 num_rows）。",
+      "這個值沒有 `->" + x.text + "` 屬性。MySQLi 物件支援 connect_error、errno、error、insert_id、affected_rows（結果物件支援 num_rows）。");
     return vNull();
   }
 
@@ -1924,7 +2801,7 @@ struct Engine {
       for (size_t i = 0; i < x.args.size(); ++i) {
         Value v = eval(x.args[i]);
         if (sig != SNone) return vNull();
-        if (i) msg += " ";
+        if (v.t == Value::Num) continue; // exit(0) is a status code, not a message
         msg += toStr(v);
       }
       doDie(msg, line);
@@ -1994,6 +2871,100 @@ struct Engine {
       if (sig != SNone) return vNull();
       return vBool(isNumericStr(toStr(v)));
     }
+    if (fn == "header") {
+      string h = x.args.empty() ? string("") : toStr(eval(x.args[0]));
+      if (sig != SNone) return vNull();
+      string hh = trimBoth(h);
+      if (lower(hh).rfind("location:", 0) == 0) {
+        string target = trimBoth(hh.substr(9));
+        responseRedirect = target;
+        responseStatus = 302;
+        headersSent = true;
+        if (!spawned["response"]) {
+          emitSpawn("response", jsonResponse());
+          emitConnect("response-link", "server", "response", "302", "lime", "ok", false, "out-right", "in");
+        } else emitUpdate("response", responsePartial());
+        string shown = truncChars(target, 24);
+        emitPacket("response-link", Bi{"302 → " + shown, "302 → " + shown, "302 → " + shown}, "lime", "forward");
+        setExplain("header",
+          "`header('Location: " + target + "')` sets a 302 redirect: the response carries only a `Location` header, and the browser immediately requests `" + target + "`. Scripts normally call `exit` right after.",
+          "`header('Location: " + target + "')` 发出 302 重定向：响应里只有 `Location` 头，浏览器会立刻去请求 `" + target + "`。通常紧接着写 `exit` 结束脚本。",
+          "`header('Location: " + target + "')` 送出 302 重新導向：回應裡只有 `Location` 標頭，瀏覽器會立刻去請求 `" + target + "`。通常緊接著寫 `exit` 結束指令碼。",
+          "Redirect after a successful POST to avoid duplicate submissions on refresh (Post/Redirect/Get).",
+          "POST 成功之后用重定向跳转，可以避免刷新页面时重复提交（Post/Redirect/Get 模式）。",
+          "POST 成功之後用重新導向跳轉，可以避免重新整理頁面時重複提交（Post/Redirect/Get 模式）。");
+      } else {
+        headersSent = true;
+      }
+      return vNull();
+    }
+    if (fn == "http_response_code") {
+      if (!x.args.empty()) {
+        Value v = eval(x.args[0]);
+        if (sig != SNone) return vNull();
+        int code = (int)toNum(v);
+        if (code >= 100) responseStatus = code;
+      }
+      return vNum(responseStatus);
+    }
+    if (fn == "count") {
+      Value v = x.args.empty() ? vNull() : eval(x.args[0]);
+      if (sig != SNone) return vNull();
+      if (v.t == Value::ArrT && v.arr) return vNum((double)v.arr->keys.size());
+      return vNum(v.t == Value::Null ? 0 : 1);
+    }
+    if (fn == "in_array") {
+      if (x.args.size() < 2) {
+        runtimeError(line, "in_array() needs two arguments: the value to look for and the array.", "in_array() 需要两个参数：要找的值和数组。", "in_array() 需要兩個參數：要找的值和陣列。");
+        return vNull();
+      }
+      Value needle = eval(x.args[0]);
+      if (sig != SNone) return vNull();
+      Value hay = eval(x.args[1]);
+      if (sig != SNone) return vNull();
+      if (hay.t == Value::ArrT && hay.arr) for (auto& v : hay.arr->vals) if (looseEq(needle, v)) return vBool(true);
+      return vBool(false);
+    }
+    if (fn == "implode") {
+      string glue;
+      Value arr;
+      if (x.args.size() == 1) {
+        arr = eval(x.args[0]);
+        if (sig != SNone) return vNull();
+      } else if (x.args.size() >= 2) {
+        Value g = eval(x.args[0]);
+        if (sig != SNone) return vNull();
+        glue = toStr(g);
+        arr = eval(x.args[1]);
+        if (sig != SNone) return vNull();
+      }
+      if (arr.t != Value::ArrT || !arr.arr) return vStr(toStr(arr));
+      string out;
+      bool first = true;
+      for (auto& v : arr.arr->vals) {
+        if (!first) out += glue;
+        first = false;
+        out += toStr(v);
+      }
+      return vStr(out);
+    }
+    if (fn == "is_array") {
+      Value v = x.args.empty() ? vNull() : eval(x.args[0]);
+      if (sig != SNone) return vNull();
+      return vBool(v.t == Value::ArrT);
+    }
+    if (fn == "password_hash") {
+      Value v = x.args.empty() ? vStr("") : eval(x.args[0]);
+      if (sig != SNone) return vNull();
+      return vStr(simPasswordHash(toStr(v)));
+    }
+    if (fn == "password_verify") {
+      Value pw = x.args.size() > 0 ? eval(x.args[0]) : vNull();
+      if (sig != SNone) return vNull();
+      Value hash = x.args.size() > 1 ? eval(x.args[1]) : vNull();
+      if (sig != SNone) return vNull();
+      return vBool(toStr(hash) == simPasswordHash(toStr(pw)));
+    }
     auto it = funcs.find(fn);
     if (it != funcs.end()) {
       vector<Value> av;
@@ -2034,6 +3005,7 @@ struct Engine {
         if (sig != SNone) return vNull();
         return doQuery(ci, toStr(a), x.line);
       }
+      if (m == "set_charset" || m == "begin_transaction" || m == "commit" || m == "rollback" || m == "ping") return vBool(true);
       if (m == "close") return doCloseConn(ci, x.line);
       if (m == "real_escape_string") {
         Value a = x.args.empty() ? vStr("") : eval(x.args[0]);
@@ -2046,9 +3018,9 @@ struct Engine {
         return vStr(o);
       }
       runtimeError(x.line,
-        "`$conn->" + x.text + "()` isn't part of this MySQLi sandbox. Supported: prepare(), query(), close().",
-        "这个 MySQLi 沙箱里没有 `$conn->" + x.text + "()`。支持的方法有 prepare()、query()、close()。",
-        "這個 MySQLi 沙箱裡沒有 `$conn->" + x.text + "()`。支援的方法有 prepare()、query()、close()。");
+        "`$conn->" + x.text + "()` isn't part of this MySQLi sandbox. Supported: prepare(), query(), close(), real_escape_string().",
+        "这个 MySQLi 沙箱里没有 `$conn->" + x.text + "()`。支持的方法有 prepare()、query()、close()、real_escape_string()。",
+        "這個 MySQLi 沙箱裡沒有 `$conn->" + x.text + "()`。支援的方法有 prepare()、query()、close()、real_escape_string()。");
       return vNull();
     }
     if (obj.t == Value::Stmt) {
@@ -2062,11 +3034,84 @@ struct Engine {
         return doBind(si, av, x.line);
       }
       if (m == "execute") return doExecute(si, x.line);
+      if (m == "get_result") {
+        PreparedStmt& st = stmts[si];
+        if (!st.hasResult) return vBool(false);
+        results.push_back(st.result);
+        Value rv;
+        rv.t = Value::Res;
+        rv.obj = (int)results.size() - 1;
+        return rv;
+      }
+      if (m == "store_result") return vBool(true);
+      if (m == "free_result") return vNull();
       if (m == "close") return doCloseStmt(si, x.line);
       runtimeError(x.line,
-        "`$stmt->" + x.text + "()` isn't simulated. Supported: bind_param(), execute(), close().",
-        "沙箱里只模拟了 `$stmt->bind_param()`、`execute()` 和 `close()`。",
-        "沙箱裡只模擬了 `$stmt->bind_param()`、`execute()` 和 `close()`。");
+        "`$stmt->" + x.text + "()` isn't simulated. Supported: bind_param(), execute(), get_result(), close().",
+        "沙箱里只模拟了 `$stmt->bind_param()`、`execute()`、`get_result()` 和 `close()`。",
+        "沙箱裡只模擬了 `$stmt->bind_param()`、`execute()`、`get_result()` 和 `close()`。");
+      return vNull();
+    }
+    if (obj.t == Value::Res) {
+      QueryResult& r = results[obj.obj];
+      if (m == "fetch_assoc") {
+        if (r.pos >= r.rows.size()) return vNull();
+        Value a = vArr();
+        for (size_t i = 0; i < r.columns.size(); ++i) a.arr->set(r.columns[i], vStr(i < r.rows[r.pos].size() ? r.rows[r.pos][i] : ""));
+        r.pos++;
+        return a;
+      }
+      if (m == "fetch_row") {
+        if (r.pos >= r.rows.size()) return vNull();
+        Value a = vArr();
+        for (size_t i = 0; i < r.rows[r.pos].size(); ++i) a.arr->set(std::to_string(i), vStr(r.rows[r.pos][i]));
+        r.pos++;
+        return a;
+      }
+      if (m == "fetch_array") {
+        if (r.pos >= r.rows.size()) return vNull();
+        int mode = 3;
+        if (!x.args.empty()) {
+          Value mv = eval(x.args[0]);
+          if (sig != SNone) return vNull();
+          mode = (int)toNum(mv);
+        }
+        Value a = vArr();
+        for (size_t i = 0; i < r.columns.size(); ++i) {
+          string cell = i < r.rows[r.pos].size() ? r.rows[r.pos][i] : "";
+          if (mode == 1) a.arr->set(r.columns[i], vStr(cell));
+          else if (mode == 2) a.arr->set(std::to_string(i), vStr(cell));
+          else { a.arr->set(std::to_string(i), vStr(cell)); a.arr->set(r.columns[i], vStr(cell)); }
+        }
+        r.pos++;
+        return a;
+      }
+      if (m == "fetch_all") {
+        int mode = 2;
+        if (!x.args.empty()) {
+          Value mv = eval(x.args[0]);
+          if (sig != SNone) return vNull();
+          mode = (int)toNum(mv);
+        }
+        Value all = vArr();
+        int ai = 0;
+        for (auto& row : r.rows) {
+          Value item = vArr();
+          for (size_t i = 0; i < r.columns.size(); ++i) {
+            string cell = i < row.size() ? row[i] : "";
+            if (mode == 1) item.arr->set(r.columns[i], vStr(cell));
+            else if (mode == 2) item.arr->set(std::to_string(i), vStr(cell));
+            else { item.arr->set(std::to_string(i), vStr(cell)); item.arr->set(r.columns[i], vStr(cell)); }
+          }
+          all.arr->set(std::to_string(ai++), item);
+        }
+        return all;
+      }
+      if (m == "free" || m == "close") return vBool(true);
+      runtimeError(x.line,
+        "`$res->" + x.text + "()` isn't simulated. Supported: fetch_assoc(), fetch_row(), fetch_array(), fetch_all(), free().",
+        "沙箱里只模拟了 `$res->fetch_assoc()`、`fetch_row()`、`fetch_array()`、`fetch_all()` 和 `free()`。",
+        "沙箱裡只模擬了 `$res->fetch_assoc()`、`fetch_row()`、`fetch_array()`、`fetch_all()` 和 `free()`。");
       return vNull();
     }
     runtimeError(x.line,
@@ -2121,7 +3166,10 @@ struct Engine {
           "`$" + name + "` 歸 PHP 或瀏覽器所有，指令碼只能讀它（`$_SESSION['key']` 可以單獨賦值）。");
         return vNull();
       }
+      bool newConn = P.exprs[x.b].kind == EK::New && lower(P.exprs[x.b].text) == "mysqli";
+      if (newConn) pendingConnKey = name;
       Value val = eval(x.b);
+      if (newConn) pendingConnKey.clear();
       if (sig != SNone) return vNull();
       Value prev = getVar(name);
       if (x.text == ".=") val = vStr(toStr(prev) + toStr(val));
@@ -2140,9 +3188,15 @@ struct Engine {
       if (P.exprs[cur].kind == EK::Var) rootName = P.exprs[cur].text;
       Value base = eval(t.a);
       if (sig != SNone) return vNull();
-      Value keyV = eval(t.b);
-      if (sig != SNone) return vNull();
-      string key = keyOf(keyV);
+      string key;
+      if (t.b < 0) {
+        if (base.t == Value::Null) base = vArr();
+        key = std::to_string(base.t == Value::ArrT && base.arr ? base.arr->keys.size() : 0);
+      } else {
+        Value keyV = eval(t.b);
+        if (sig != SNone) return vNull();
+        key = keyOf(keyV);
+      }
       Value val = eval(x.b);
       if (sig != SNone) return vNull();
       if (base.t == Value::Null) {
@@ -2179,7 +3233,10 @@ inline Value Engine::doConnect(const vector<int>& args, int line) {
   string db = av.size() > 3 ? toStr(av[3]) : "";
   (void)pass;
   DbConn c;
-  c.host = host;
+  c.key = pendingConnKey;
+  c.nodeId = connNodeId(c.key);
+  c.var = c.key.empty() ? "" : "$" + c.key;
+  c.host = host.empty() ? "localhost" : host;
   c.user = user;
   c.db = db;
   if (flagWrongDb) {
@@ -2191,30 +3248,29 @@ inline Value Engine::doConnect(const vector<int>& args, int line) {
   }
   conns.push_back(c);
   int id = (int)conns.size() - 1;
-  dbName = db.empty() ? "demo_app" : db;
-  dbStatus = c.connected ? "connected" : "failed";
-  dbError = c.connected ? "" : c.error;
-  if (!spawned["mysql"]) emitSpawn("mysql", jsonMysql());
-  else emitUpdate("mysql", mysqlPartial());
-  emitConnect("db-link", "server", "mysql", c.connected ? "Connected" : "Connection failed", c.connected ? "amber" : "rose", c.connected ? "ok" : "error", !c.connected, "out-right", "in");
-  emitPacket("db-link", c.connected ? Bi{"handshake", "握手", "握手"} : Bi{"error 1045", "error 1045", "error 1045"}, c.connected ? "amber" : "rose", "forward");
-  if (c.connected) {
+  DbConn& d = conns[id];
+  emitDbSync(d);
+  string edge = connEdgeId("db-link", d.key);
+  emitConnect(edge, "server", d.nodeId, d.connected ? "Connected" : "Connection failed", d.connected ? "amber" : "rose", d.connected ? "ok" : "error", !d.connected, "out-right", "in");
+  emitPacket(edge, d.connected ? Bi{"handshake", "握手", "握手"} : Bi{"error 1045", "error 1045", "error 1045"}, d.connected ? "amber" : "rose", "forward");
+  string who = d.var.empty() ? string("a MySQL handle") : d.var;
+  if (d.connected) {
     setExplain("connect",
-      "`new mysqli(...)` opens a connection to MySQL at `" + host + "` as `" + user + "` (database `" + (db.empty() ? "(none)" : db) + "`). The pipeline from the PHP server to the database lights up.",
-      "`new mysqli(...)` 以 `" + user + "` 的身份连接 `" + host + "` 上的 MySQL（数据库 `" + (db.empty() ? "（未指定）" : db) + "`）。PHP 服务器到数据库之间的管道亮起来了。",
-      "`new mysqli(...)` 以 `" + user + "` 的身分連線到 `" + host + "` 上的 MySQL（資料庫 `" + (db.empty() ? "（未指定）" : db) + "`）。PHP 伺服器到資料庫之間的管線亮起來了。",
-      "A real app keeps the host, user and password in configuration or environment variables — never inline in every page.",
+      "`new mysqli(...)` opens " + who + " — a connection to MySQL at `" + d.host + "` as `" + user + "` (database `" + (db.empty() ? "(none)" : db) + "`). The pipeline from the PHP server to that database lights up.",
+      "`new mysqli(...)` 建立 " + who + "——以 `" + user + "` 的身份连接 `" + d.host + "` 上的 MySQL（数据库 `" + (db.empty() ? "（未指定）" : db) + "`）。PHP 服务器到那个数据库的管道亮起来了。",
+      "`new mysqli(...)` 建立 " + who + "——以 `" + user + "` 的身分連線到 `" + d.host + "` 上的 MySQL（資料庫 `" + (db.empty() ? "（未指定）" : db) + "`）。PHP 伺服器到那個資料庫的管線亮起來了。",
+      "A real app keeps host, user and password in configuration or environment variables — never inline in every page.",
       "真实项目里，主机、用户名、密码应放在配置文件或环境变量中，而不是写在每个页面里。",
       "真實專案裡，主機、使用者名稱、密碼應放在設定檔或環境變數中，而不是寫在每個頁面裡。");
   } else {
     setExplain("connect",
-      "MySQL refused the connection: `" + c.error + "`. The object is still returned, and `$conn->connect_error` is now set — that's what the guard checks next.",
-      "MySQL 拒绝了连接：`" + c.error + "`。连接对象仍然会返回，但 `$conn->connect_error` 已经有值——下一步的校验门就会检查它。",
-      "MySQL 拒絕了連線：`" + c.error + "`。連線物件仍然會回傳，但 `$conn->connect_error` 已經有值——下一步的驗證閘門就會檢查它。",
+      "MySQL refused the connection" + (d.var.empty() ? string("") : " for " + d.var) + ": `" + d.error + "`. The object is still returned and `->connect_error` is now set — that's what a guard checks next.",
+      "MySQL 拒绝了连接" + (d.var.empty() ? string("") : "（" + d.var + "）") + "：`" + d.error + "`。连接对象仍然会返回，但 `->connect_error` 已经有值——下一步的校验门就会检查它。",
+      "MySQL 拒絕了連線" + (d.var.empty() ? string("") : "（" + d.var + "）") + "：`" + d.error + "`。連線物件仍然會回傳，但 `->connect_error` 已經有值——下一步的驗證閘門就會檢查它。",
       "Always check `$conn->connect_error` before running queries, and never show raw database errors to users.",
       "执行查询前一定先检查 `$conn->connect_error`，同时不要把原始数据库错误直接展示给用户。",
       "執行查詢前一定先檢查 `$conn->connect_error`，同時不要把原始資料庫錯誤直接顯示給使用者。");
-    emitToast("error", Bi{"Connection failed", "连接失败", "連線失敗"}, Bi{c.error, c.error, c.error});
+    emitToast("error", Bi{"Connection failed", "连接失败", "連線失敗"}, Bi{d.error, d.error, d.error});
   }
   Value v;
   v.t = Value::Conn;
@@ -2229,10 +3285,11 @@ inline Value Engine::doPrepare(int connIdx, const string& sql, int line) {
   }
   DbConn& c = conns[connIdx];
   if (!c.connected || c.closed) {
+    string who = c.var.empty() ? string("") : " " + c.var;
     runtimeError(line,
-      "The MySQL connection isn't open, so `prepare()` can't run. Check `$conn->connect_error` and make sure the connection succeeded first.",
-      "MySQL 连接没有建立，`prepare()` 无法执行。先检查 `$conn->connect_error`，确认连接成功后再 prepare。",
-      "MySQL 連線沒有建立，`prepare()` 無法執行。先檢查 `$conn->connect_error`，確認連線成功後再 prepare。");
+      "The MySQL connection" + who + " isn't open, so `prepare()` can't run. Check `->connect_error` and make sure the connection succeeded first.",
+      "MySQL 连接" + who + "没有建立，`prepare()` 无法执行。先检查 `->connect_error`，确认连接成功后再 prepare。",
+      "MySQL 連線" + who + "沒有建立，`prepare()` 無法執行。先檢查 `->connect_error`，確認連線成功後再 prepare。");
     return vNull();
   }
   PreparedStmt st;
@@ -2240,12 +3297,11 @@ inline Value Engine::doPrepare(int connIdx, const string& sql, int line) {
   st.sql = sql;
   int n = countPlaceholders(sql);
   for (int i = 0; i < n; ++i) { SqlSlot s; s.filled = false; st.slots.push_back(s); }
-  ParsedInsert pi = parseInsertSql(sql);
-  if (pi.ok) {
-    st.table = pi.table;
-    st.columns = pi.columns;
-    ensureTable(pi.table, pi.columns);
-    if (spawned["mysql"]) emitUpdate("mysql", mysqlPartial());
+  auto shape = planSql(sql, {});
+  if (shape) {
+    if (shape->kind == SqlKind::Insert) ensureTable(c, shape->table, shape->columns);
+    else if (!shape->table.empty()) ensureTable(c, shape->table, {});
+    emitDbSync(c);
   }
   stmts.push_back(st);
   int sid = (int)stmts.size() - 1;
@@ -2256,12 +3312,13 @@ inline Value Engine::doPrepare(int connIdx, const string& sql, int line) {
   if (!spawned["sql"]) emitSpawn("sql", jsonSql());
   else emitUpdate("sql", sqlPartial());
   emitConnect("prepare-link", "server", "sql", "prepare()", "rose", "active", true, "out-bottom", "in");
-  emitConnect("exec-link", "sql", "mysql", "execute()", "rose", "idle", true, "out", "in");
+  emitConnect(connEdgeId("exec-link", c.key), "sql", c.nodeId, "execute()", "rose", "idle", true, "out", "in");
   emitPacket("prepare-link", Bi{"SQL template", "SQL 模板", "SQL 範本"}, "rose", "forward");
+  string who = c.var.empty() ? string("MySQL") : c.var + " · " + c.host;
   setExplain("prepare",
-    "`prepare()` sends the SQL template to MySQL to be compiled first. Each `?` is a placeholder — the query's structure is fixed before any user data is involved, which is what defuses SQL injection.",
-    "`prepare()` 先把 SQL 模板交给 MySQL 编译。每个 `?` 都是占位符——在用户数据出现之前，查询结构就已经固定，这正是防住 SQL 注入的关键。",
-    "`prepare()` 先把 SQL 範本交給 MySQL 編譯，這就是「預處理」的第一步。每個 `?` 都是佔位符——在使用者資料出現之前，查詢結構就已經固定，這正是擋住 SQL 注入的關鍵。",
+    "`prepare()` sends the SQL template to " + who + " to be compiled first. Each `?` is a placeholder — the query's structure is fixed before any user data is involved, which is what defuses SQL injection.",
+    "`prepare()` 先把 SQL 模板交给 " + who + " 编译。每个 `?` 都是占位符——在用户数据出现之前，查询结构就已经固定，这正是防住 SQL 注入的关键。",
+    "`prepare()` 先把 SQL 範本交給 " + who + " 編譯，這就是「預處理」的第一步。每個 `?` 都是佔位符——在使用者資料出現之前，查詢結構就已經固定，這正是擋住 SQL 注入的關鍵。",
     "Prepared statements keep SQL and data on separate tracks. Try typing  ' OR 1=1 --  as the username and watch it stay harmless data.",
     "预处理语句让 SQL 和用户数据各走各的路。试试把用户名改成  ' OR 1=1 --  ，看它只能乖乖当普通文本。",
     "預處理語句讓 SQL 和使用者資料各走各的路。試試把使用者名稱改成  ' OR 1=1 --  ，看它只能乖乖當成一般文字。");
@@ -2294,7 +3351,7 @@ inline Value Engine::doBind(int stmtIdx, const vector<Value>& argv, int line) {
       "bind_param() 傳了 " + std::to_string(argc) + " 個值，但 SQL 裡有 " + std::to_string(st.slots.size()) + " 個 ? 佔位符，需要一一對應。");
     return vNull();
   }
-  if ((int)types.size() != (int)st.slots.size()) {
+  if ((int)types.size() < (int)st.slots.size()) {
     runtimeError(line, "The type string in bind_param() should have one letter per ? slot — for example 'ss' for two strings.", "bind_param() 的类型字符串要和 ? 的数量一致，比如两个字符串用 'ss'。", "bind_param() 的類型字串要和 ? 的數量一致，例如兩個字串用 'ss'。");
     return vNull();
   }
@@ -2303,6 +3360,7 @@ inline Value Engine::doBind(int stmtIdx, const vector<Value>& argv, int line) {
     st.slots[i].value = toStr(argv[i + 1]);
     st.slots[i].filled = true;
   }
+  sqlText = st.sql;
   sqlSlots = st.slots;
   sqlStatus = "bound";
   emitUpdate("sql", sqlPartial());
@@ -2338,27 +3396,88 @@ inline Value Engine::doExecute(int stmtIdx, int line) {
       return vNull();
     }
   }
-  ParsedInsert pi = parseInsertSql(st.sql);
-  vector<string> vals;
-  for (auto& s : st.slots) vals.push_back(s.value);
-  vector<string> cols = pi.ok ? pi.columns : st.columns;
-  string table = pi.ok ? pi.table : st.table;
-  insertRow(table, cols, vals);
+  if (st.conn < 0 || st.conn >= (int)conns.size()) {
+    runtimeError(line, "This prepared statement isn't attached to an open connection any more.", "这条预处理语句所属的连接已经不存在了。", "這條預處理語句所屬的連線已經不存在了。");
+    return vNull();
+  }
+  DbConn& c = conns[st.conn];
+  if (!c.connected || c.closed) {
+    runtimeError(line, "The MySQL connection behind this statement isn't open any more — it was closed.", "这条语句所属的 MySQL 连接已经关闭了。", "這條語句所屬的 MySQL 連線已經關閉了。");
+    return vNull();
+  }
+  vector<string> params;
+  for (auto& s : st.slots) params.push_back(s.value);
+  auto planned = planSql(st.sql, params);
+  if (!planned) {
+    string msg = planned.error();
+    runtimeError(line, "MySQL rejected this statement: " + msg + ".", "MySQL 拒绝了这条语句：" + msg + "。", "MySQL 拒絕了這條語句：" + msg + "。");
+    return vNull();
+  }
+  const SqlPlan& plan = *planned;
+  QueryResult qr;
+  int affected = 0, insertId = 0;
+  if (!applyPlan(c, plan, &qr, affected, insertId)) {
+    runtimeError(line, "MySQL couldn't run this statement — check the column names in `" + st.sql + "`.", "MySQL 无法执行这条语句——检查一下 `" + st.sql + "` 里的列名。", "MySQL 無法執行這條語句——檢查一下 `" + st.sql + "` 裡的欄位名稱。");
+    return vNull();
+  }
+  c.lastInsertId = insertId;
+  c.lastAffected = affected;
   st.executed = true;
+  st.affected = affected;
+  st.insertId = insertId;
+  st.hasResult = (plan.kind == SqlKind::Select);
+  if (st.hasResult) { qr.pos = 0; st.result = qr; }
+  sqlText = st.sql;
+  sqlSlots = st.slots;
   sqlStatus = "executed";
   emitUpdate("sql", sqlPartial());
-  emitUpdate("mysql", mysqlPartial());
-  emitConnect("exec-link", "sql", "mysql", "execute()", "rose", "ok", false, "out", "in");
-  emitPacket("exec-link", Bi{"INSERT · 1 row", "INSERT · 1 行", "INSERT · 1 筆"}, "rose", "forward");
-  string tname = table.empty() ? string("users") : table;
-  emitToast("ok", Bi{"1 row inserted", "已插入 1 行", "已新增 1 筆資料"}, Bi{tname + " has a new row", tname + " 表多了一行", tname + " 資料表多了一筆資料"});
-  setExplain("execute",
-    "`execute()` runs the prepared statement with the bound values. MySQL inserts one new row into `" + tname + "` — watch it slide into the table.",
-    "`execute()` 带着绑定好的值执行预处理语句。MySQL 往 `" + tname + "` 表插入一条新记录——看它滑进右侧的表格里。",
-    "`execute()` 帶著綁定好的值執行預處理語句。MySQL 往 `" + tname + "` 資料表插入一筆新資料——看它滑進右側的表格裡。",
-    "One execute() inserts one row. The SQL structure never changes, no matter what the data says.",
-    "每执行一次 execute() 插入一行。不管数据内容是什么，SQL 结构都不会改变。",
-    "每執行一次 execute() 就插入一筆資料。不管資料內容是什麼，SQL 結構都不會改變。");
+  emitDbSync(c);
+  string edge = connEdgeId("exec-link", c.key);
+  emitConnect(edge, "sql", c.nodeId, "execute()", "rose", "ok", false, "out", "in");
+  string tname = plan.table.empty() ? string("users") : plan.table;
+  string n = std::to_string(affected);
+  string who = c.var.empty() ? string("MySQL") : c.var;
+  string whereDb = c.host + " · " + (c.db.empty() ? string("demo_app") : c.db);
+  if (plan.kind == SqlKind::Select) {
+    emitPacket(edge, Bi{"SELECT · " + n + (affected == 1 ? " row" : " rows"), "SELECT · " + n + " 行", "SELECT · " + n + " 筆"}, "rose", "forward");
+    setExplain("execute",
+      "`execute()` runs the prepared SELECT on " + who + " (" + whereDb + "). It matched " + n + (affected == 1 ? " row" : " rows") + " — call `$stmt->get_result()` and loop with `fetch_assoc()` to read them.",
+      "`execute()` 在 " + who + "（" + whereDb + "）上执行预处理 SELECT，匹配到 " + n + " 行——用 `$stmt->get_result()` 取回结果，再配合 `fetch_assoc()` 逐行读取。",
+      "`execute()` 在 " + who + "（" + whereDb + "）上執行預處理 SELECT，符合 " + n + " 筆——用 `$stmt->get_result()` 取回結果，再配合 `fetch_assoc()` 逐筆讀取。",
+      "mysqlnd buffers the result set; fetch_assoc() returns one row (or null) each time.",
+      "mysqlnd 会把结果集缓冲起来；每次 fetch_assoc() 返回一行（读完了就是 null）。",
+      "mysqlnd 會把結果集緩衝起來；每次 fetch_assoc() 傳回一筆（讀完就是 null）。");
+  } else if (plan.kind == SqlKind::Insert) {
+    emitPacket(edge, Bi{"INSERT · 1 row", "INSERT · 1 行", "INSERT · 1 筆"}, "rose", "forward");
+    emitToast("ok", Bi{"1 row inserted", "已插入 1 行", "已新增 1 筆資料"}, Bi{tname + " has a new row", tname + " 表多了一行", tname + " 資料表多了一筆資料"});
+    setExplain("execute",
+      "`execute()` runs the prepared statement with the bound values. " + who + " inserts one new row into `" + tname + "` — watch it slide into the table.",
+      "`execute()` 带着绑定好的值执行预处理语句。" + who + " 往 `" + tname + "` 表插入一条新记录——看它滑进右侧的表格里。",
+      "`execute()` 帶著綁定好的值執行預處理語句。" + who + " 往 `" + tname + "` 資料表插入一筆新資料——看它滑進右側的表格裡。",
+      "One execute() inserts one row. The SQL structure never changes, no matter what the data says.",
+      "每执行一次 execute() 插入一行。不管数据内容是什么，SQL 结构都不会改变。",
+      "每執行一次 execute() 就插入一筆資料。不管資料內容是什麼，SQL 結構都不會改變。");
+  } else if (plan.kind == SqlKind::Update) {
+    emitPacket(edge, Bi{"UPDATE · " + n + (affected == 1 ? " row" : " rows"), "UPDATE · " + n + " 行", "UPDATE · " + n + " 筆"}, "rose", "forward");
+    emitToast("ok", Bi{"Rows updated", "已更新", "已更新"}, Bi{n + (affected == 1 ? " row updated in " : " rows updated in ") + tname, "更新了 " + tname + " 表的 " + n + " 行", "更新了 " + tname + " 資料表的 " + n + " 筆資料"});
+    setExplain("execute",
+      "`execute()` runs the prepared UPDATE on " + who + " with the bound values. " + n + (affected == 1 ? " row" : " rows") + " in `" + tname + "` changed.",
+      "`execute()` 带着绑定好的值在 " + who + " 上执行预处理 UPDATE，`" + tname + "` 表里有 " + n + " 行被修改。",
+      "`execute()` 帶著綁定好的值在 " + who + " 上執行預處理 UPDATE，`" + tname + "` 資料表裡有 " + n + " 筆被修改。",
+      "The WHERE clause decides which rows change; the bound values can never alter it.",
+      "WHERE 子句决定改哪几行；绑定值永远改不了它。",
+      "WHERE 子句決定改哪幾筆；綁定值永遠改不了它。");
+  } else if (plan.kind == SqlKind::Delete) {
+    emitPacket(edge, Bi{"DELETE · " + n + (affected == 1 ? " row" : " rows"), "DELETE · " + n + " 行", "DELETE · " + n + " 筆"}, "rose", "forward");
+    emitToast("ok", Bi{"Rows deleted", "已删除", "已刪除"}, Bi{n + (affected == 1 ? " row deleted from " : " rows deleted from ") + tname, "从 " + tname + " 表删除了 " + n + " 行", "從 " + tname + " 資料表刪除了 " + n + " 筆資料"});
+    setExplain("execute",
+      "`execute()` runs the prepared DELETE on " + who + " with the bound values. " + n + (affected == 1 ? " row" : " rows") + " left `" + tname + "`.",
+      "`execute()` 带着绑定好的值在 " + who + " 上执行预处理 DELETE，`" + tname + "` 表里删除了 " + n + " 行。",
+      "`execute()` 帶著綁定好的值在 " + who + " 上執行預處理 DELETE，`" + tname + "` 資料表裡刪除了 " + n + " 筆資料。",
+      "A prepared DELETE is still destructive — double-check the WHERE clause before executing it.",
+      "预处理的 DELETE 一样有破坏性——执行前一定要确认 WHERE 条件。",
+      "預處理的 DELETE 一樣有破壞性——執行前一定要確認 WHERE 條件。");
+  }
   return vBool(true);
 }
 
@@ -2369,25 +3488,54 @@ inline Value Engine::doQuery(int connIdx, const string& sql, int line) {
   }
   DbConn& c = conns[connIdx];
   if (!c.connected || c.closed) {
-    runtimeError(line, "The MySQL connection isn't open, so `query()` can't run. Check `$conn->connect_error` first.", "MySQL 连接没有建立，`query()` 无法执行。先检查 `$conn->connect_error`。", "MySQL 連線沒有建立，`query()` 無法執行。先檢查 `$conn->connect_error`。");
+    runtimeError(line, "The MySQL connection isn't open, so `query()` can't run. Check `->connect_error` first.", "MySQL 连接没有建立，`query()` 无法执行。先检查 `->connect_error`。", "MySQL 連線沒有建立，`query()` 無法執行。先檢查 `->connect_error`。");
     return vNull();
   }
-  ParsedInsert pi = parseInsertSql(sql);
-  if (!pi.ok) {
+  auto planned = planSql(sql, {});
+  if (!planned) {
+    string msg = planned.error();
     runtimeError(line,
-      "This sandbox only runs INSERT INTO ... (columns) VALUES (...) queries through query(). Try the prepared-statement preset for the safer pattern.",
-      "沙箱里的 query() 只模拟 INSERT INTO ... (列名) VALUES (...) 这种插入语句。想学更安全的方式，可以看预处理语句的预设示例。",
-      "沙箱裡的 query() 只模擬 INSERT INTO ... (欄位) VALUES (...) 這種插入語句。想學更安全的方式，可以看預處理語句的預設範例。");
+      "MySQL rejected this query: " + msg + ". `query()` here understands SELECT, INSERT, UPDATE and DELETE — or use a prepared statement for user input.",
+      "MySQL 拒绝了这条查询：" + msg + "。沙箱里的 `query()` 支持 SELECT、INSERT、UPDATE、DELETE——涉及用户输入时请改用预处理语句。",
+      "MySQL 拒絕了這條查詢：" + msg + "。沙箱裡的 `query()` 支援 SELECT、INSERT、UPDATE、DELETE——涉及使用者輸入時請改用預處理語句。");
     return vNull();
   }
-  insertRow(pi.table, pi.columns, pi.values);
-  emitUpdate("mysql", mysqlPartial());
-  emitPacket("db-link", Bi{"INSERT · 1 row", "INSERT · 1 行", "INSERT · 1 筆"}, "amber", "forward");
-  emitToast("ok", Bi{"1 row inserted", "已插入 1 行", "已新增 1 筆資料"}, Bi{pi.table + " has a new row", pi.table + " 表多了一行", pi.table + " 資料表多了一筆資料"});
+  const SqlPlan& plan = *planned;
+  QueryResult qr;
+  int affected = 0, insertId = 0;
+  if (!applyPlan(c, plan, &qr, affected, insertId)) {
+    runtimeError(line, "MySQL couldn't run this query — check the column names in `" + sql + "`.", "MySQL 无法执行这条查询——检查一下 `" + sql + "` 里的列名。", "MySQL 無法執行這條查詢——檢查一下 `" + sql + "` 裡的欄位名稱。");
+    return vNull();
+  }
+  c.lastInsertId = insertId;
+  c.lastAffected = affected;
+  emitDbSync(c);
+  string edge = connEdgeId("db-link", c.key);
+  string tname = plan.table.empty() ? string("users") : plan.table;
+  string n = std::to_string(affected);
+  string who = c.var.empty() ? string("MySQL") : c.var;
+  if (plan.kind == SqlKind::Select) {
+    emitPacket(edge, Bi{"SELECT · " + n + (affected == 1 ? " row" : " rows"), "SELECT · " + n + " 行", "SELECT · " + n + " 筆"}, "amber", "forward");
+    results.push_back(qr);
+    Value res;
+    res.t = Value::Res;
+    res.obj = (int)results.size() - 1;
+    setExplain("query",
+      "`query()` sends this SELECT straight to " + who + ". It matched " + n + (affected == 1 ? " row" : " rows") + " and returns a result object — loop with `while ($row = $res->fetch_assoc())` to read them.",
+      "`query()` 把这条 SELECT 直接交给 " + who + "，匹配到 " + n + " 行，并返回一个结果对象——用 `while ($row = $res->fetch_assoc())` 逐行读取。",
+      "`query()` 把這條 SELECT 直接交給 " + who + "，符合 " + n + " 筆，並傳回一個結果物件——用 `while ($row = $res->fetch_assoc())` 逐筆讀取。",
+      "query() is fine for fixed SQL. As soon as user input is involved, switch to prepare() + bind_param().",
+      "SQL 固定不变时用 query() 很方便；一旦牵涉用户输入，就应换成 prepare() + bind_param()。",
+      "SQL 固定不變時用 query() 很方便；一旦牽涉使用者輸入，就應換成 prepare() + bind_param()。");
+    return res;
+  }
+  string action = plan.kind == SqlKind::Insert ? "INSERT" : (plan.kind == SqlKind::Update ? "UPDATE" : "DELETE");
+  emitPacket(edge, Bi{action + " · " + n + (affected == 1 ? " row" : " rows"), action + " · " + n + " 行", action + " · " + n + " 筆"}, "amber", "forward");
+  if (plan.kind == SqlKind::Insert) emitToast("ok", Bi{"1 row inserted", "已插入 1 行", "已新增 1 筆資料"}, Bi{tname + " has a new row", tname + " 表多了一行", tname + " 資料表多了一筆資料"});
   setExplain("query",
-    "`query()` sends this SQL string straight to MySQL. One row is inserted into `" + pi.table + "`.",
-    "`query()` 把这条 SQL 字符串直接交给 MySQL 执行，`" + pi.table + "` 表里多了一行。",
-    "`query()` 把這條 SQL 字串直接交給 MySQL 執行，`" + pi.table + "` 資料表裡多了一筆資料。",
+    "`query()` sends this SQL string straight to " + who + ". " + action + " affected " + n + (affected == 1 ? " row" : " rows") + " in `" + tname + "`.",
+    "`query()` 把这条 SQL 字符串直接交给 " + who + " 执行，" + action + " 影响了 `" + tname + "` 表的 " + n + " 行。",
+    "`query()` 把這條 SQL 字串直接交給 " + who + " 執行，" + action + " 影響了 `" + tname + "` 資料表的 " + n + " 筆資料。",
     "Building SQL by pasting user input into the string is the classic injection hole — compare with the prepared version in preset 4.",
     "把用户输入直接拼进 SQL 字符串是经典的注入漏洞——对比一下第 4 个预设里的预处理写法。",
     "把使用者輸入直接拼進 SQL 字串是經典的注入漏洞——對比一下第 4 個預設範例裡的預處理寫法。");
@@ -2396,14 +3544,17 @@ inline Value Engine::doQuery(int connIdx, const string& sql, int line) {
 
 inline Value Engine::doCloseConn(int connIdx, int line) {
   if (connIdx < 0 || connIdx >= (int)conns.size()) return vBool(true);
-  conns[connIdx].closed = true;
-  dbStatus = "closed";
-  if (spawned["mysql"]) emitUpdate("mysql", "{\"status\":\"closed\"}");
-  emitConnect("db-link", "server", "mysql", "Closed", "slate", "idle", true, "out-right", "in");
+  DbConn& c = conns[connIdx];
+  c.closed = true;
+  emitDbSync(c);
+  string edge = connEdgeId("db-link", c.key);
+  emitConnect(edge, "server", c.nodeId, "Closed", "slate", "idle", true, "out-right", "in");
+  string who = c.var.empty() ? string("this MySQL connection") : c.var;
+  bool others = (int)conns.size() > 1;
   setExplain("close",
-    "Closes the MySQL connection. The pipeline goes idle — free the connection as soon as you're done with it.",
-    "关闭 MySQL 连接，管道随之空闲。用完数据库后及时释放连接是个好习惯。",
-    "關閉 MySQL 連線，管線隨之閒置。用完資料庫後及時釋放連線是個好習慣。");
+    "`close()` closes " + who + " only. " + (others ? "Every other open connection keeps its own pipeline alive — each handle is independent." : "The pipeline goes idle — free the connection as soon as you're done with it."),
+    "`close()` 只关闭 " + who + "。" + (others ? "其他还没关闭的连接不受影响——每个连接句柄都是独立的。" : "管道随之空闲。用完数据库后及时释放连接是个好习惯。"),
+    "`close()` 只關閉 " + who + "。" + (others ? "其他還沒關閉的連線不受影響——每個連線句柄都是獨立的。" : "管線隨之閒置。用完資料庫後及時釋放連線是個好習慣。"));
   return vBool(true);
 }
 
@@ -2562,7 +3713,16 @@ static bool stmtContainsDie(Parser& P, int si) {
     if (exprContainsDie(P, s.a)) return true;
     return stmtContainsDie(P, s.b) || stmtContainsDie(P, s.c);
   }
-  if (s.kind == SK::While) { if (exprContainsDie(P, s.a)) return true; return stmtContainsDie(P, s.b); }
+  if (s.kind == SK::While || s.kind == SK::For || s.kind == SK::Foreach) {
+    if (exprContainsDie(P, s.a)) return true;
+    return stmtContainsDie(P, s.b);
+  }
+  if (s.kind == SK::Switch) {
+    if (exprContainsDie(P, s.a)) return true;
+    for (int ce : s.caseExprs) if (exprContainsDie(P, ce)) return true;
+    for (int cb : s.caseBodies) if (stmtContainsDie(P, cb)) return true;
+    return false;
+  }
   if (s.kind == SK::Block) { for (int b : s.body) if (stmtContainsDie(P, b)) return true; return false; }
   if (s.kind == SK::Return) return exprContainsDie(P, s.a);
   return false;
@@ -2798,6 +3958,9 @@ static void execExprStmt(Engine& E, int si);
 static void execEcho(Engine& E, int si);
 static void execIf(Engine& E, int si);
 static void execWhile(Engine& E, int si);
+static void execForeach(Engine& E, int si);
+static void execFor(Engine& E, int si);
+static void execSwitch(Engine& E, int si);
 static void execReturn(Engine& E, int si);
 
 inline Value Engine::callUserFunction(int fstmt, vector<Value>& argv, int line) {
@@ -2967,6 +4130,157 @@ static void execWhile(Engine& E, int si) {
     ex.zhHant = "判斷 `" + condText + "`——仍為 true，迴圈主體再執行一次（第 " + std::to_string(iterations) + " 輪）。";
     finalizeStep(E, "loop", ex, false, Bi());
     execStmt(E, s.b);
+    if (E.sig == Engine::SBreak) { E.sig = Engine::SNone; return; }
+    if (E.sig == Engine::SContinue) E.sig = Engine::SNone;
+  }
+}
+
+// Evaluates an expression without leaving a step behind (loop init / step
+// clauses). A lightweight step context keeps writes/packets safe.
+static void evalSilent(Engine& E, int expr) {
+  if (expr < 0) return;
+  beginStep(E, E.P.exprs[expr].line);
+  E.eval(expr);
+  if (E.stack.empty()) return;
+  if (E.ctx().hasError) finalizeError(E);
+  else discardStep(E);
+}
+
+static void execForeach(Engine& E, int si) {
+  Stmt& s = E.P.stmts[si];
+  beginStep(E, s.line);
+  Value subject = E.eval(s.a);
+  if (E.sig != Engine::SNone) { finalizeOnSignal(E); return; }
+  discardStep(E);
+  vector<string> keys;
+  vector<Value> vals;
+  if (subject.t == Value::ArrT && subject.arr) {
+    if (s.params.size() >= 2) { keys = subject.arr->keys; vals = subject.arr->vals; }
+    else {
+      for (size_t i = 0; i < subject.arr->vals.size(); ++i) { keys.push_back(std::to_string(i)); vals.push_back(subject.arr->vals[i]); }
+    }
+  }
+  string valVar = s.params.empty() ? string("value") : s.params[0];
+  string keyVar = s.params.size() >= 2 ? s.params[1] : "";
+  int round = 0;
+  for (size_t i = 0; i < vals.size(); ++i) {
+    if (E.sig != Engine::SNone) break;
+    round++;
+    if (round > 200) {
+      E.runtimeError(s.line, "This foreach loop has run 200 times — stopping here so the animation stays safe.", "这个 foreach 循环已经跑了 200 次，为了不让演示卡住先停在这里。", "這個 foreach 迴圈已經跑了 200 次，為了不讓示範卡住先停在這裡。");
+      return;
+    }
+    beginStep(E, s.line);
+    E.setVar(valVar, vals[i]);
+    if (!keyVar.empty()) E.setVar(keyVar, vStr(keys[i]));
+    E.writeVar("$" + valVar, Engine::formatValue(vals[i]));
+    if (!keyVar.empty()) E.writeVar("$" + keyVar, Engine::formatValue(vStr(keys[i])));
+    Bi ex;
+    string shown = Engine::formatValue(vals[i]);
+    string shownKey = quoteDisplay(truncChars(keys[i], 24));
+    string total = std::to_string(vals.size());
+    string rd = std::to_string(round);
+    ex.en = "`foreach` takes the next item (key " + shownKey + ", round " + rd + " of " + total + ") and puts " + shown + " into `$" + valVar + "`.";
+    ex.zhHans = "`foreach` 取出下一个元素（键 " + shownKey + "，第 " + rd + " / " + total + " 个），把 " + shown + " 放进 `$" + valVar + "`。";
+    ex.zhHant = "`foreach` 取出下一個元素（鍵 " + shownKey + "，第 " + rd + " / " + total + " 個），把 " + shown + " 放進 `$" + valVar + "`。";
+    finalizeStep(E, "loop", ex, false, Bi());
+    execStmt(E, s.b);
+    if (E.sig == Engine::SBreak) { E.sig = Engine::SNone; return; }
+    if (E.sig == Engine::SContinue) E.sig = Engine::SNone;
+  }
+  if (E.sig == Engine::SNone) {
+    beginStep(E, s.line);
+    Bi ex;
+    string n = std::to_string(vals.size());
+    ex.en = "`foreach` has visited every item — the loop ends after " + n + (vals.size() == 1 ? " round." : " rounds.");
+    ex.zhHans = "`foreach` 已经走完所有元素——循环在 " + n + " 轮之后结束。";
+    ex.zhHant = "`foreach` 已經走完所有元素——迴圈在 " + n + " 輪之後結束。";
+    finalizeStep(E, "loop", ex, false, Bi());
+  }
+}
+
+static void execFor(Engine& E, int si) {
+  Stmt& s = E.P.stmts[si];
+  for (int ie : s.inits) {
+    evalSilent(E, ie);
+    if (E.sig != Engine::SNone) return;
+  }
+  int rounds = 0;
+  while (true) {
+    if (E.sig != Engine::SNone) return;
+    beginStep(E, s.line);
+    bool truthy = true;
+    string condText = s.a >= 0 ? E.P.slice(s.a) : string("true");
+    if (s.a >= 0) {
+      Value t = E.eval(s.a);
+      if (E.sig != Engine::SNone) { finalizeOnSignal(E); return; }
+      truthy = Engine::isTruthy(t);
+    }
+    if (!truthy) {
+      Bi ex;
+      ex.en = "Checks `" + condText + "` — it's false, so the for loop ends.";
+      ex.zhHans = "判断 `" + condText + "`——结果为 false，for 循环结束。";
+      ex.zhHant = "判斷 `" + condText + "`——結果為 false，for 迴圈結束。";
+      finalizeStep(E, "loop", ex, false, Bi());
+      return;
+    }
+    rounds++;
+    if (rounds > 200) {
+      E.runtimeError(s.line, "This for loop has run 200 times — stopping here so the animation stays safe. Is the condition ever going to be false?", "这个 for 循环已经跑了 200 次，为了不让演示卡住先停在这里。检查一下循环条件是不是永远不会变成 false。", "這個 for 迴圈已經跑了 200 次，為了不讓示範卡住先停在這裡。檢查一下迴圈條件是不是永遠不會變成 false。");
+      finalizeOnSignal(E);
+      return;
+    }
+    Bi ex;
+    ex.en = "Checks `" + condText + "` — still true, so the loop body runs again (round " + std::to_string(rounds) + ").";
+    ex.zhHans = "判断 `" + condText + "`——仍为 true，循环体再执行一次（第 " + std::to_string(rounds) + " 轮）。";
+    ex.zhHant = "判斷 `" + condText + "`——仍為 true，迴圈主體再執行一次（第 " + std::to_string(rounds) + " 輪）。";
+    finalizeStep(E, "loop", ex, false, Bi());
+    execStmt(E, s.b);
+    if (E.sig == Engine::SBreak) { E.sig = Engine::SNone; return; }
+    if (E.sig == Engine::SContinue) E.sig = Engine::SNone;
+    for (int se : s.steps) {
+      evalSilent(E, se);
+      if (E.sig != Engine::SNone) return;
+    }
+  }
+}
+
+static void execSwitch(Engine& E, int si) {
+  Stmt& s = E.P.stmts[si];
+  beginStep(E, s.line);
+  Value subject = E.eval(s.a);
+  if (E.sig != Engine::SNone) { finalizeOnSignal(E); return; }
+  int found = -1;
+  int def = -1;
+  string matchedLabel;
+  for (size_t i = 0; i < s.caseExprs.size(); ++i) {
+    if (s.caseExprs[i] < 0) { def = (int)i; continue; }
+    Value cv = E.eval(s.caseExprs[i]);
+    if (E.sig != Engine::SNone) { finalizeOnSignal(E); return; }
+    if (found < 0 && Engine::looseEq(subject, cv)) { found = (int)i; matchedLabel = E.P.slice(s.caseExprs[i]); }
+  }
+  if (found < 0) found = def;
+  string shown = Engine::formatValue(subject);
+  Bi ex;
+  if (found < 0) {
+    ex.en = "`switch` compares " + shown + " against every case and nothing matches — there is no default branch, so it skips everything.";
+    ex.zhHans = "`switch` 把 " + shown + " 依次和每个 case 比较，没有匹配项——也没有 default 分支，所以整个跳过。";
+    ex.zhHant = "`switch` 把 " + shown + " 依次和每個 case 比較，沒有符合的項目——也沒有 default 分支，所以整個跳過。";
+  } else if (s.caseExprs[found] < 0) {
+    ex.en = "`switch` compares " + shown + " against every case and nothing matches — it falls back to `default`.";
+    ex.zhHans = "`switch` 把 " + shown + " 和每个 case 比较都没有命中——于是走 `default` 分支。";
+    ex.zhHant = "`switch` 把 " + shown + " 和每個 case 比較都沒有命中——於是走 `default` 分支。";
+  } else {
+    ex.en = "`switch` compares " + shown + " against each case — it matches `case " + matchedLabel + "` and runs from there.";
+    ex.zhHans = "`switch` 把 " + shown + " 和各个 case 比较——命中 `case " + matchedLabel + "`，从那里开始执行。";
+    ex.zhHant = "`switch` 把 " + shown + " 和各個 case 比較——命中 `case " + matchedLabel + "`，從那裡開始執行。";
+  }
+  finalizeStep(E, "branch", ex, false, Bi());
+  if (found < 0) return;
+  for (size_t i = (size_t)found; i < s.caseBodies.size(); ++i) {
+    execStmt(E, s.caseBodies[i]);
+    if (E.sig == Engine::SBreak || E.sig == Engine::SContinue) { E.sig = Engine::SNone; return; }
+    if (E.sig != Engine::SNone) return;
   }
 }
 
@@ -3005,7 +4319,13 @@ static void execStmt(Engine& E, int si) {
     case SK::If: execIf(E, si); return;
     case SK::While: execWhile(E, si); return;
     case SK::Return: execReturn(E, si); return;
+    case SK::Foreach: execForeach(E, si); return;
+    case SK::For: execFor(E, si); return;
+    case SK::Switch: execSwitch(E, si); return;
+    case SK::Break: E.sig = Engine::SBreak; return;
+    case SK::Continue: E.sig = Engine::SContinue; return;
   }
+  std::unreachable();
 }
 
 static void runProgram(Engine& E) {
@@ -3014,7 +4334,7 @@ static void runProgram(Engine& E) {
     execStmt(E, si);
     if (E.sig != Engine::SNone) break;
   }
-  if (E.sig == Engine::SReturn) { E.sig = Engine::SNone; }
+  if (E.sig == Engine::SReturn || E.sig == Engine::SBreak || E.sig == Engine::SContinue) { E.sig = Engine::SNone; }
   if (E.sig == Engine::SNone && !E.steps.empty()) {
     beginStep(E, E.lastLine);
     E.serverStatus = "done";
@@ -3031,12 +4351,16 @@ static void runProgram(Engine& E) {
 struct GuardInfo { string condition; int line = 0; };
 struct SanInfo { string fn, arg; int line = 0; };
 struct CookiePrev { string name; };
+struct DbPrev {
+  string key, nodeId, var, host = "localhost", database = "demo_app";
+  string table = "users";
+  vector<string> columns = {"id", "name", "email"};
+};
 struct StructScan {
   bool hasGate = false, hasFilter = false, hasSession = false, hasSessionStart = false;
   bool hasMysql = false, hasSql = false, hasResponse = false;
-  string dbName = "demo_app";
-  string dbTable = "users";
-  vector<string> dbColumns = {"id", "name", "email"};
+  vector<DbPrev> dbs;
+  vector<string> sqlDbKeys;
   vector<SanInfo> sanitizers;
   vector<CookiePrev> cookies;
   vector<GuardInfo> guards;
@@ -3048,6 +4372,10 @@ struct StructScan {
 struct Scanner {
   Engine& E;
   StructScan sc;
+  std::map<string, string> varDb;      // "$conn" -> db key
+  std::map<string, string> varStmtDb;  // "$stmt" -> db key
+  string lastDbKey;
+
   explicit Scanner(Engine& e) : E(e) {}
 
   void lineNode(int line, const string& n) {
@@ -3055,26 +4383,88 @@ struct Scanner {
     if (std::find(v.begin(), v.end(), n) == v.end()) v.push_back(n);
   }
 
-  void applyInsertInfo(const string& sql) {
-    ParsedInsert pi = parseInsertSql(sql);
-    if (!pi.ok) return;
-    sc.dbTable = pi.table;
-    if (!pi.columns.empty()) {
+  DbPrev& ensureDb(const string& key, const string& host = "", const string& db = "") {
+    for (auto& d : sc.dbs) if (d.key == key) return d;
+    DbPrev d;
+    d.key = key;
+    d.nodeId = key.empty() ? "mysql" : "mysql:$" + key;
+    d.var = key.empty() ? "" : "$" + key;
+    if (!host.empty()) d.host = host;
+    if (!db.empty()) d.database = db;
+    sc.dbs.push_back(d);
+    return sc.dbs.back();
+  }
+  void markSqlDb(const string& key) {
+    if (std::find(sc.sqlDbKeys.begin(), sc.sqlDbKeys.end(), key) == sc.sqlDbKeys.end()) sc.sqlDbKeys.push_back(key);
+  }
+  string dbKeyOf(int e) {
+    if (e < 0) return lastDbKey;
+    Expr& y = E.P.exprs[e];
+    if (y.kind == EK::Var) {
+      auto it = varStmtDb.find("$" + y.text);
+      if (it != varStmtDb.end()) return it->second;
+      auto it2 = varDb.find("$" + y.text);
+      if (it2 != varDb.end()) return it2->second;
+    }
+    if (y.kind == EK::Method || y.kind == EK::Prop || y.kind == EK::Assign) return dbKeyOf(y.a);
+    return lastDbKey;
+  }
+  void applySqlShape(DbPrev& d, const string& sql) {
+    auto plan = planSql(sql, {});
+    if (!plan) return;
+    if (!plan->table.empty()) d.table = plan->table;
+    if (plan->kind == SqlKind::Insert && !plan->columns.empty()) {
       vector<string> cs;
       cs.push_back("id");
-      for (auto& c : pi.columns) {
-        string t = trimCopy(c);
-        while (!t.empty() && t.front() == '`') t.erase(t.begin());
-        while (!t.empty() && t.back() == '`') t.pop_back();
-        if (!t.empty() && t != "id") cs.push_back(t);
+      for (auto& col : plan->columns) {
+        string t = stripSqlQuotes(col);
+        if (!t.empty() && t != "id" && std::find(cs.begin(), cs.end(), t) == cs.end()) cs.push_back(t);
       }
-      if (cs.size() > 1) sc.dbColumns = cs;
+      if (cs.size() > 1) d.columns = cs;
     }
+  }
+
+  void scanAssign(Expr& x) {
+    int lhs = x.a;
+    int rhs = x.b;
+    if (E.P.exprs[lhs].kind == EK::Var) {
+      string name = E.P.exprs[lhs].text;
+      if (E.P.exprs[rhs].kind == EK::New && lower(E.P.exprs[rhs].text) == "mysqli") {
+        Expr& nw = E.P.exprs[rhs];
+        string host = "localhost", db = "demo_app";
+        if (nw.args.size() > 0 && E.P.exprs[nw.args[0]].kind == EK::Lit && E.P.exprs[nw.args[0]].lit == 1) host = E.P.exprs[nw.args[0]].text;
+        if (nw.args.size() > 3 && E.P.exprs[nw.args[3]].kind == EK::Lit && E.P.exprs[nw.args[3]].lit == 1) db = E.P.exprs[nw.args[3]].text;
+        DbPrev& d = ensureDb(name, host, db);
+        sc.hasMysql = true;
+        lineNode(x.line, d.nodeId);
+        varDb["$" + name] = name;
+        lastDbKey = name;
+        for (int a : nw.args) scanExpr(a);
+        return;
+      }
+      if (E.P.exprs[rhs].kind == EK::Method) {
+        Expr& m = E.P.exprs[rhs];
+        if (lower(m.text) == "prepare") varStmtDb["$" + name] = dbKeyOf(m.a);
+      }
+      scanExpr(rhs);
+      return;
+    }
+    if (E.P.exprs[lhs].kind == EK::Index) {
+      int cur = lhs;
+      while (E.P.exprs[cur].kind == EK::Index) cur = E.P.exprs[cur].a;
+      if (E.P.exprs[cur].kind == EK::Var && E.P.exprs[cur].text == "_SESSION") {
+        sc.hasSession = true;
+        lineNode(x.line, "session");
+      }
+    }
+    scanExpr(lhs);
+    scanExpr(rhs);
   }
 
   void scanExpr(int e) {
     if (e < 0) return;
     Expr& x = E.P.exprs[e];
+    if (x.kind == EK::Assign) { scanAssign(x); return; }
     SanInfo pendingSan;
     bool hasPendingSan = false;
     switch (x.kind) {
@@ -3097,7 +4487,7 @@ struct Scanner {
           else c.name = "cookie";
           sc.cookies.push_back(c);
           lineNode(x.line, "browser");
-        } else if (fn == "die" || fn == "exit") {
+        } else if (fn == "die" || fn == "exit" || fn == "header") {
           sc.hasResponse = true;
           lineNode(x.line, "response");
         }
@@ -3105,37 +4495,49 @@ struct Scanner {
       }
       case EK::Method: {
         string m = lower(x.text);
+        string key = dbKeyOf(x.a);
         if (m == "prepare") {
           sc.hasSql = true;
           sc.hasMysql = true;
+          DbPrev& d = ensureDb(key);
+          markSqlDb(key);
           lineNode(x.line, "sql");
-          lineNode(x.line, "mysql");
+          lineNode(x.line, d.nodeId);
           if (!x.args.empty() && E.P.exprs[x.args[0]].kind == EK::Lit && E.P.exprs[x.args[0]].lit == 1) {
             sc.sqlText = E.P.exprs[x.args[0]].text;
             sc.sqlSlots = countPlaceholders(sc.sqlText);
-            applyInsertInfo(sc.sqlText);
+            applySqlShape(d, sc.sqlText);
           }
         } else if (m == "bind_param") {
           sc.hasSql = true;
+          markSqlDb(key);
           lineNode(x.line, "sql");
-        } else if (m == "execute") {
-          if (sc.hasSql) lineNode(x.line, "sql");
-          lineNode(x.line, "mysql");
+          lineNode(x.line, ensureDb(key).nodeId);
+        } else if (m == "execute" || m == "get_result" || m == "store_result" || m == "fetch_assoc" || m == "fetch_row" || m == "fetch_array" || m == "fetch_all" || m == "free" || m == "free_result") {
+          if (sc.hasSql) { markSqlDb(key); lineNode(x.line, "sql"); }
+          sc.hasMysql = true;
+          lineNode(x.line, ensureDb(key).nodeId);
         } else if (m == "query") {
           sc.hasMysql = true;
-          lineNode(x.line, "mysql");
-          if (!x.args.empty() && E.P.exprs[x.args[0]].kind == EK::Lit && E.P.exprs[x.args[0]].lit == 1) applyInsertInfo(E.P.exprs[x.args[0]].text);
+          DbPrev& d = ensureDb(key);
+          lineNode(x.line, d.nodeId);
+          if (!x.args.empty() && E.P.exprs[x.args[0]].kind == EK::Lit && E.P.exprs[x.args[0]].lit == 1) applySqlShape(d, E.P.exprs[x.args[0]].text);
         } else if (m == "close") {
-          lineNode(x.line, "mysql");
-          if (sc.hasSql) lineNode(x.line, "sql");
+          DbPrev& d = ensureDb(key);
+          lineNode(x.line, d.nodeId);
+          if (x.a >= 0 && E.P.exprs[x.a].kind == EK::Var) {
+            string n = E.P.exprs[x.a].text;
+            if (varStmtDb.find("$" + n) != varStmtDb.end()) lineNode(x.line, "sql");
+          }
         }
         break;
       }
       case EK::New: {
         if (lower(x.text) == "mysqli") {
+          DbPrev& d = ensureDb("");
           sc.hasMysql = true;
-          lineNode(x.line, "mysql");
-          if (x.args.size() > 3 && E.P.exprs[x.args[3]].kind == EK::Lit && E.P.exprs[x.args[3]].lit == 1) sc.dbName = E.P.exprs[x.args[3]].text;
+          lineNode(x.line, d.nodeId);
+          if (x.args.size() > 3 && E.P.exprs[x.args[3]].kind == EK::Lit && E.P.exprs[x.args[3]].lit == 1) d.database = E.P.exprs[x.args[3]].text;
         }
         break;
       }
@@ -3157,10 +4559,13 @@ struct Scanner {
         else if (x.text == "_GET" || x.text == "_POST") { lineNode(x.line, "browser"); lineNode(x.line, "server"); }
         break;
       }
-      case EK::Assign: {
-        if (E.P.exprs[x.a].kind == EK::Index && E.P.exprs[E.P.exprs[x.a].a].kind == EK::Var && E.P.exprs[E.P.exprs[x.a].a].text == "_SESSION") {
-          sc.hasSession = true;
-          lineNode(x.line, "session");
+      case EK::Interp: {
+        for (int a : x.args) {
+          Expr& va = E.P.exprs[a];
+          if (va.kind == EK::Var) {
+            if (va.text == "_SESSION") { sc.hasSession = true; lineNode(x.line, "session"); }
+            else if (va.text == "_GET" || va.text == "_POST") { lineNode(x.line, "browser"); lineNode(x.line, "server"); }
+          }
         }
         break;
       }
@@ -3209,6 +4614,21 @@ struct Scanner {
       case SK::While:
         scanExpr(s.a);
         scanStmt(s.b);
+        break;
+      case SK::For:
+        for (int ie : s.inits) scanExpr(ie);
+        scanExpr(s.a);
+        for (int se : s.steps) scanExpr(se);
+        scanStmt(s.b);
+        break;
+      case SK::Foreach:
+        scanExpr(s.a);
+        scanStmt(s.b);
+        break;
+      case SK::Switch:
+        scanExpr(s.a);
+        for (int ce : s.caseExprs) scanExpr(ce);
+        for (int cb : s.caseBodies) scanStmt(cb);
         break;
       case SK::Return: scanExpr(s.a); break;
       default: break;
@@ -3273,8 +4693,8 @@ static string previewSqlJson(Scanner& S) {
   return "{\"kind\":\"sql\",\"sql\":" + jq(S.sc.sqlText) + ",\"slots\":" + slots + ",\"status\":\"idle\"}";
 }
 
-static string previewMysqlJson(Scanner& S) {
-  return "{\"kind\":\"mysql\",\"database\":" + jq(S.sc.dbName) + ",\"table\":" + jq(S.sc.dbTable) + ",\"columns\":" + jsonStrArray(S.sc.dbColumns) + ",\"rows\":[],\"status\":\"idle\",\"error\":null}";
+static string previewMysqlJson(const DbPrev& d) {
+  return "{\"kind\":\"mysql\",\"var\":" + jq(d.var) + ",\"host\":" + jq(d.host) + ",\"database\":" + jq(d.database.empty() ? "demo_app" : d.database) + ",\"table\":" + jq(d.table) + ",\"columns\":" + jsonStrArray(d.columns) + ",\"rows\":[],\"status\":\"idle\",\"error\":null}";
 }
 
 // ---------- full analysis ----------
@@ -3311,14 +4731,14 @@ static string analyzeCode(const string& code, const string& inputsJson) {
   if (scanner.sc.hasFilter) out += ",{\"id\":\"filter\",\"data\":" + previewFilterJson(scanner) + "}";
   if (scanner.sc.hasSession) out += ",{\"id\":\"session\",\"data\":{\"kind\":\"session\",\"id\":\"\",\"status\":\"idle\",\"slots\":[]}}";
   if (scanner.sc.hasSql) out += ",{\"id\":\"sql\",\"data\":" + previewSqlJson(scanner) + "}";
-  if (scanner.sc.hasMysql) out += ",{\"id\":\"mysql\",\"data\":" + previewMysqlJson(scanner) + "}";
+  for (const auto& d : scanner.sc.dbs) out += ",{\"id\":" + jq(d.nodeId) + ",\"data\":" + previewMysqlJson(d) + "}";
   if (scanner.sc.hasResponse) out += ",{\"id\":\"response\",\"data\":{\"kind\":\"response\",\"status\":200,\"lines\":[],\"halted\":false}}";
   out += "],\"edges\":[";
   out += Engine::makeEdgeJson("http", "browser", "server", "HTTP request", "sky", "idle", false, "out", "in-left");
   if (scanner.sc.hasGate) out += "," + Engine::makeEdgeJson("gate-server", "gate", "server", "validation", "slate", "idle", true, "out", "in-top");
-  if (scanner.sc.hasMysql) out += "," + Engine::makeEdgeJson("db-link", "server", "mysql", "MySQL", "amber", "idle", true, "out-right", "in");
+  for (const auto& d : scanner.sc.dbs) out += "," + Engine::makeEdgeJson(Engine::connEdgeId("db-link", d.key), "server", d.nodeId, "MySQL", "amber", "idle", true, "out-right", "in");
   if (scanner.sc.hasSql) out += "," + Engine::makeEdgeJson("prepare-link", "server", "sql", "prepare()", "rose", "idle", true, "out-bottom", "in");
-  if (scanner.sc.hasSql) out += "," + Engine::makeEdgeJson("exec-link", "sql", "mysql", "execute()", "rose", "idle", true, "out", "in");
+  if (scanner.sc.hasSql) for (const auto& key : scanner.sc.sqlDbKeys) out += "," + Engine::makeEdgeJson(Engine::connEdgeId("exec-link", key), "sql", Engine::connNodeId(key), "execute()", "rose", "idle", true, "out", "in");
   if (scanner.sc.hasResponse) out += "," + Engine::makeEdgeJson("response-link", "server", "response", "HTTP response", "lime", "idle", true, "out-right", "in");
   out += "]},";
 
