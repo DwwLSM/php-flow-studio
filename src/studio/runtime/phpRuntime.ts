@@ -1,7 +1,7 @@
 import { PHP, loadPHPRuntime } from '@php-wasm/universal';
 import { getPHPLoaderModule, jspi } from '@php-wasm/web-8-3';
 import { compilePhpFile, hasPhpTags } from './compile';
-import { loadDbFiles, onVirtualDbReset, saveDbFiles } from './persistence';
+import { onVirtualDbReset, saveProjectDb } from './persistence';
 import shimSource from './php/shim.php?raw';
 import runnerSource from './php/runner.php?raw';
 import adminSource from './php/admin.php?raw';
@@ -137,6 +137,7 @@ class StudioRuntime {
   private loading: Promise<void> | null = null;
   private tracks = new Set<string>();
   private syncSignature = '';
+  private projectId: string | null = null;
   mode: 'jspi' | 'asyncify' | null = null;
 
   get isReady(): boolean {
@@ -159,7 +160,6 @@ class StudioRuntime {
       php.writeFile('/internal/runner.php', runnerSource);
       php.writeFile('/internal/admin.php', adminSource);
       this.php = php;
-      await this.restorePersisted();
       onVirtualDbReset(() => this.resetLiveDb());
     })();
     try {
@@ -169,11 +169,17 @@ class StudioRuntime {
     }
   }
 
-  private async restorePersisted(): Promise<void> {
-    const php = this.php;
-    if (!php) return;
-    const entries = await loadDbFiles();
-    for (const [path, value] of Object.entries(entries)) {
+  /**
+   * Switches the runtime to a project: clears the live virtual databases and
+   * restores that project's own snapshot. Every later persistDb() writes into
+   * this project's slot only.
+   */
+  async activateProject(projectId: string, snapshot: Record<string, Uint8Array | string>): Promise<void> {
+    await this.ensureLoaded();
+    const php = this.php as PHP;
+    this.projectId = projectId;
+    this.resetLiveDb();
+    for (const [path, value] of Object.entries(snapshot)) {
       if (!path.startsWith('/persist/')) continue;
       const dir = path.slice(0, path.lastIndexOf('/'));
       if (dir && dir !== '/persist') php.mkdirTree(dir);
@@ -214,9 +220,9 @@ class StudioRuntime {
     this.tracks = next;
   }
 
-  private async persistDb(): Promise<void> {
+  private async persistDb(projectId: string | null = this.projectId): Promise<void> {
     const php = this.php;
-    if (!php) return;
+    if (!php || !projectId) return;
     const entries: Record<string, Uint8Array | string> = {};
     try {
       const listed = php.listFiles('/persist/dbs');
@@ -236,7 +242,7 @@ class StudioRuntime {
     } catch {
       // nothing to persist yet
     }
-    await saveDbFiles(entries);
+    await saveProjectDb(projectId, entries);
   }
 
   private resetLiveDb(): void {
@@ -253,6 +259,7 @@ class StudioRuntime {
           // ignore
         }
       }
+      if (php.fileExists('/persist/sessions.json')) php.unlink('/persist/sessions.json');
     } catch {
       // ignore
     }
@@ -308,6 +315,7 @@ class StudioRuntime {
         ms: 0,
       };
     }
+    const projectAtStart = this.projectId;
     this.syncProject(opts.files);
     php.writeFile(
       '/internal/req.json',
@@ -344,7 +352,7 @@ class StudioRuntime {
         message: cleanFatal(meta.fatal) || meta.fatal,
       });
     }
-    await this.persistDb();
+    await this.persistDb(projectAtStart);
     return {
       kind: 'php',
       status: meta.status || 200,
@@ -380,8 +388,9 @@ class StudioRuntime {
   }
 
   async runSql(dbId: string, sql: string): Promise<AdminQueryResult> {
+    const projectAtStart = this.projectId;
     const res = await this.admin<AdminQueryResult>('query', { db: dbId, sql });
-    if (res && res.ok) await this.persistDb();
+    if (res && res.ok) await this.persistDb(projectAtStart);
     return res;
   }
 

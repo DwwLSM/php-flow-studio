@@ -1,11 +1,43 @@
 import { create } from 'zustand';
 import { studioRuntime, type AdminQueryResult, type DbInfo, type PhpError, type SchemaDb, type SqlLogEntry } from './runtime/phpRuntime';
-import { loadCookies, loadProject, onVirtualDbReset, resetVirtualDatabase, saveCookies, saveProject } from './runtime/persistence';
+import {
+  clearLegacyWorkspace,
+  deleteProjectRecord,
+  getActiveProjectId,
+  getProject,
+  listProjects,
+  loadCookies,
+  loadLegacyWorkspace,
+  loadProjectDb,
+  onVirtualDbReset,
+  putProject,
+  resetVirtualDatabase,
+  saveCookies,
+  saveProjectDb,
+  setActiveProjectId,
+} from './runtime/persistence';
 import { applySetCookies, parseUrl, resolveUrl } from './runtime/url';
 import { inlinePreviewAssets, textDocument } from './runtime/html';
-import { templateById } from './templates';
-import { buildSchemaSql, createZip, downloadBlob } from './export';
-import { st } from './studioI18n';
+import { templates, templateById } from './templates';
+import {
+  cleanProjectName,
+  cloneProjectRecord,
+  copyProjectName,
+  importedProjectFiles,
+  newProjectId,
+  projectKey,
+  projectNameFromZip,
+  recordFromTemplate,
+  safeZipFileName,
+  sortSummaries,
+  summaryOf,
+  templateProjectName,
+  uniqueProjectName,
+  type ProjectRecord,
+  type ProjectSummary,
+} from './projects';
+import { buildSchemaSql, createZip, downloadBlob, readZip } from './export';
+import { st, stf } from './studioI18n';
 import { useAppStore } from '../state/store';
 
 export interface RequestHop {
@@ -59,6 +91,11 @@ export interface StudioState {
   booting: boolean;
   bootError: string | null;
 
+  projectId: string;
+  projectName: string;
+  projects: ProjectSummary[];
+  newProject: { templateId: string } | null;
+
   files: Record<string, string>;
   fileOrder: string[];
   folders: string[];
@@ -111,6 +148,15 @@ export interface StudioState {
   persistSoon: () => void;
   markSaved: () => void;
 
+  openNewProjectDialog: (templateId?: string) => void;
+  closeNewProjectDialog: () => void;
+  createProject: (input: { name: string; templateId: string }) => Promise<void>;
+  switchProject: (id: string) => Promise<void>;
+  renameProject: (id: string, name: string) => Promise<boolean>;
+  duplicateProject: (id: string) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
+  importProjectZip: (file: File) => Promise<void>;
+
   navigate: (url: string, opts?: { method?: string; post?: [string, string][]; push?: boolean; keepIndex?: number }) => Promise<void>;
   reload: () => Promise<void>;
   back: () => Promise<void>;
@@ -122,7 +168,6 @@ export interface StudioState {
   resetDatabase: () => Promise<void>;
   exportSchema: () => Promise<void>;
   exportZip: () => Promise<void>;
-  loadTemplate: (id: string) => Promise<void>;
 
   setSidebarTab: (tab: SidebarTab) => void;
   setPanelOpen: (open: boolean) => void;
@@ -139,10 +184,53 @@ export interface StudioState {
   clearToast: (nonce: number) => void;
 }
 
+/** Builds the record for the active project from the current store state. */
+function activeRecord(s: StudioState): ProjectRecord {
+  const meta = s.projects.find((p) => p.id === s.projectId);
+  const now = Date.now();
+  return {
+    id: s.projectId,
+    name: s.projectName,
+    createdAt: meta?.createdAt ?? now,
+    updatedAt: now,
+    files: s.files,
+    fileOrder: s.fileOrder,
+    folders: s.folders,
+    openTabs: s.openTabs,
+    activeTab: s.activeTab,
+    templateId: s.templateId,
+  };
+}
+
+/** Persists the active project and refreshes its summary (updatedAt) in state. */
+async function commitActiveRecord(s: StudioState): Promise<void> {
+  if (!s.projectId) return;
+  const record = activeRecord(s);
+  const summary = summaryOf(record);
+  useStudioStore.setState((prev) => ({
+    projects: sortSummaries([summary, ...prev.projects.filter((p) => p.id !== record.id)]),
+  }));
+  await putProject(record);
+}
+
+async function flushPendingPersist(): Promise<void> {
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  const s = useStudioStore.getState();
+  if (s.ready && s.projectId) await commitActiveRecord(s);
+}
+
 export const useStudioStore = create<StudioState>()((set, get) => ({
   ready: false,
   booting: false,
   bootError: null,
+
+  projectId: '',
+  projectName: '',
+  projects: [],
+  newProject: null,
 
   files: {},
   fileOrder: [],
@@ -196,33 +284,77 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
     if (get().ready || get().booting) return;
     set({ booting: true, bootError: null });
     try {
-      const [saved, cookies] = await Promise.all([loadProject(), loadCookies()]);
-      let files: Record<string, string>;
-      let order: string[];
-      let folders: string[];
-      let openTabs: string[];
-      let activeTab: string;
-      let templateId: string;
-      if (saved && Object.keys(saved.files).length > 0) {
-        files = { ...saved.files };
-        order = (saved.fileOrder || []).filter((p) => p in files);
-        for (const k of Object.keys(files)) if (!order.includes(k)) order.push(k);
-        folders = Array.isArray(saved.folders) ? saved.folders.filter((f) => typeof f === 'string') : [];
-        openTabs = (saved.openTabs || []).filter((p) => p in files);
-        activeTab = saved.activeTab && saved.activeTab in files ? saved.activeTab : openTabs[0] || order[0] || '';
-        if (openTabs.length === 0 && activeTab) openTabs = [activeTab];
-        templateId = saved.templateId || 'guestbook';
+      let projects = await listProjects();
+      let active: ProjectRecord;
+      let activeDb: Record<string, Uint8Array | string> = {};
+      let cookies: Record<string, string> = {};
+
+      if (projects.length === 0) {
+        const legacy = await loadLegacyWorkspace();
+        if (legacy && Object.keys(legacy.project.files).length > 0) {
+          // v2 single-workspace data becomes the first saved project.
+          const now = Date.now();
+          const files = { ...legacy.project.files };
+          const order = (legacy.project.fileOrder || []).filter((p) => p in files);
+          for (const k of Object.keys(files)) if (!order.includes(k)) order.push(k);
+          const folders = Array.isArray(legacy.project.folders) ? legacy.project.folders.filter((f): f is string => typeof f === 'string') : [];
+          const openTabs = (legacy.project.openTabs || []).filter((p) => p in files);
+          let activeTab = legacy.project.activeTab && legacy.project.activeTab in files ? legacy.project.activeTab : openTabs[0] || order[0] || '';
+          if (openTabs.length === 0 && activeTab) openTabs.push(activeTab);
+          active = {
+            id: newProjectId(now),
+            name: templateProjectName(legacy.project.templateId || 'guestbook'),
+            createdAt: legacy.project.savedAt || now,
+            updatedAt: now,
+            files,
+            fileOrder: order,
+            folders,
+            openTabs,
+            activeTab,
+            templateId: legacy.project.templateId || 'guestbook',
+          };
+          await putProject(active);
+          await saveProjectDb(active.id, legacy.db);
+          await saveCookies(active.id, legacy.cookies);
+          await clearLegacyWorkspace();
+          projects = [summaryOf(active)];
+        } else {
+          // First run: the Guestbook starter becomes the initial project.
+          const t = templateById('guestbook');
+          const now = Date.now();
+          active = recordFromTemplate(t, newProjectId(now), templateProjectName(t.id), now);
+          await putProject(active);
+          await saveProjectDb(active.id, {});
+          await saveCookies(active.id, {});
+          projects = [summaryOf(active)];
+        }
+        await setActiveProjectId(active.id);
+        activeDb = await loadProjectDb(active.id);
+        cookies = await loadCookies(active.id);
       } else {
-        const t = templateById('guestbook');
-        files = { ...t.files };
-        order = [...t.order];
-        folders = [];
-        openTabs = [t.active];
-        activeTab = t.active;
-        templateId = t.id;
+        const remembered = await getActiveProjectId();
+        const picked = (remembered && projects.find((p) => p.id === remembered)) || projects[0];
+        const record = await getProject(picked.id);
+        if (!record) throw new Error('The active project record is missing');
+        active = record;
+        activeDb = await loadProjectDb(active.id);
+        cookies = await loadCookies(active.id);
       }
-      set({ files, fileOrder: order, folders, openTabs, activeTab, templateId, cookies });
+
+      set({
+        projectId: active.id,
+        projectName: active.name,
+        projects: sortSummaries(projects),
+        files: { ...active.files },
+        fileOrder: [...active.fileOrder],
+        folders: [...(active.folders || [])],
+        openTabs: [...active.openTabs],
+        activeTab: active.activeTab,
+        templateId: active.templateId,
+        cookies,
+      });
       await studioRuntime.ensureLoaded();
+      await studioRuntime.activateProject(active.id, activeDb);
       if (!resetHooked) {
         resetHooked = true;
         // Registered after the runtime's own reset hook, so an external reset
@@ -341,16 +473,8 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
 
   persistNow: () => {
     const s = get();
-    if (!s.ready) return;
-    void saveProject({
-      files: s.files,
-      fileOrder: s.fileOrder,
-      folders: s.folders,
-      openTabs: s.openTabs,
-      activeTab: s.activeTab,
-      templateId: s.templateId,
-      savedAt: Date.now(),
-    });
+    if (!s.ready || !s.projectId) return;
+    void commitActiveRecord(s);
   },
 
   persistSoon: () => {
@@ -366,9 +490,143 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
     get().persistNow();
   },
 
+  // ------------------------------------------------------------ projects
+
+  openNewProjectDialog: (templateId) => {
+    const id = templateId && templates.some((t) => t.id === templateId) ? templateId : 'blank';
+    set({ newProject: { templateId: id } });
+  },
+
+  closeNewProjectDialog: () => set({ newProject: null }),
+
+  createProject: async ({ name, templateId }) => {
+    const s = get();
+    if (!s.ready) return;
+    const t = templateById(templateId);
+    const base = cleanProjectName(name) || templateProjectName(t.id);
+    const record = recordFromTemplate(t, newProjectId(), uniqueProjectName(base, s.projects.map((p) => p.name)));
+    await flushPendingPersist();
+    await putProject(record);
+    await saveProjectDb(record.id, {});
+    await saveCookies(record.id, {});
+    set({ projects: sortSummaries([summaryOf(record), ...get().projects]), newProject: null });
+    await applyActiveProject(record, {});
+    get().showToast('ok', stf(useAppStore.getState().language, 'projectCreatedToast', { name: record.name }));
+  },
+
+  switchProject: async (id) => {
+    const s = get();
+    if (!s.ready || !id || id === s.projectId) return;
+    if (!s.projects.some((p) => p.id === id)) return;
+    await flushPendingPersist();
+    const record = await getProject(id);
+    if (!record) {
+      get().showToast('error', toastText('projectMissing'));
+      return;
+    }
+    const snapshot = await loadProjectDb(id);
+    await applyActiveProject(record, snapshot);
+  },
+
+  renameProject: async (id, rawName) => {
+    const s = get();
+    const next = cleanProjectName(rawName);
+    if (!next || !s.projectId) return false;
+    if (s.projects.some((p) => p.id !== id && projectKey(p.name) === projectKey(next))) return false;
+    if (id === s.projectId) {
+      if (next === s.projectName) return true;
+      set({ projectName: next });
+      await commitActiveRecord(get());
+      return true;
+    }
+    const record = await getProject(id);
+    if (!record) return false;
+    const updated: ProjectRecord = { ...record, name: next, updatedAt: Date.now() };
+    await putProject(updated);
+    set((prev) => ({ projects: sortSummaries(prev.projects.map((p) => (p.id === id ? summaryOf(updated) : p))) }));
+    return true;
+  },
+
+  duplicateProject: async (id) => {
+    const s = get();
+    if (!s.ready || !s.projects.some((p) => p.id === id)) return;
+    await flushPendingPersist();
+    const src = await getProject(id);
+    if (!src) return;
+    const snapshot = await loadProjectDb(id);
+    const cookies = await loadCookies(id);
+    const name = copyProjectName(src.name, get().projects.map((p) => p.name));
+    const copy = cloneProjectRecord(src, newProjectId(), name);
+    await putProject(copy);
+    await saveProjectDb(copy.id, snapshot);
+    await saveCookies(copy.id, cookies);
+    set({ projects: sortSummaries([summaryOf(copy), ...get().projects]) });
+    await applyActiveProject(copy, snapshot);
+    get().showToast('ok', stf(useAppStore.getState().language, 'projectDuplicatedToast', { name: copy.name }));
+  },
+
+  deleteProject: async (id) => {
+    const s = get();
+    if (!s.ready || !s.projects.some((p) => p.id === id)) return;
+    if (s.projects.length <= 1) {
+      get().showToast('error', toastText('lastProjectHint'));
+      return;
+    }
+    const wasActive = id === s.projectId;
+    await flushPendingPersist();
+    await deleteProjectRecord(id);
+    const remaining = sortSummaries(get().projects.filter((p) => p.id !== id));
+    set({ projects: remaining });
+    if (wasActive && remaining[0]) {
+      const record = await getProject(remaining[0].id);
+      if (record) await applyActiveProject(record, await loadProjectDb(record.id));
+    }
+    get().showToast('ok', toastText('projectDeletedToast'));
+  },
+
+  importProjectZip: async (file) => {
+    const s = get();
+    if (!s.ready) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const imported = importedProjectFiles(await readZip(bytes));
+      if (!imported) {
+        get().showToast('error', toastText('importZipEmpty'));
+        return;
+      }
+      await flushPendingPersist();
+      const now = Date.now();
+      const id = newProjectId(now);
+      const name = uniqueProjectName(projectNameFromZip(file.name), get().projects.map((p) => p.name));
+      const record: ProjectRecord = {
+        id,
+        name,
+        createdAt: now,
+        updatedAt: now,
+        files: imported.files,
+        fileOrder: imported.order,
+        folders: [],
+        openTabs: [imported.active],
+        activeTab: imported.active,
+        templateId: 'import',
+      };
+      await putProject(record);
+      await saveProjectDb(record.id, {});
+      await saveCookies(record.id, {});
+      set({ projects: sortSummaries([summaryOf(record), ...get().projects]) });
+      await applyActiveProject(record, {});
+      get().showToast('ok', stf(useAppStore.getState().language, 'projectImportedToast', { name: record.name }));
+    } catch {
+      get().showToast('error', toastText('importZipFail'));
+    }
+  },
+
+  // -------------------------------------------------------------- requests
+
   navigate: async (rawUrl, opts = {}) => {
     const s = get();
     if (!s.ready) return;
+    const projectAtStart = s.projectId;
     const startParsed = parseUrl(rawUrl);
     const startUrl = startParsed.raw;
     const startMethod = (opts.method || 'GET').toUpperCase();
@@ -376,7 +634,7 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
     const hops: RequestHop[] = [];
     const txQueries: SqlLogEntry[] = [];
     const txErrors: PhpError[] = [];
-    const jar: Record<string, string> = { ...get().cookies };
+    const jar: Record<string, string> = { ...s.cookies };
     let method = startMethod;
     let currentUrl = startUrl;
     let post: [string, string][] | undefined = opts.post;
@@ -420,6 +678,9 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         isHtml = (result.staticType || 'text/html').includes('html');
         break;
       }
+      void saveCookies(projectAtStart, jar);
+      // A project switch happened while the request was in flight: drop the response.
+      if (get().projectId !== projectAtStart) return;
       let history = get().history;
       let histIndex = get().histIndex;
       if (opts.push !== false) {
@@ -447,10 +708,10 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         cookies: jar,
         errors: txErrors,
       }));
-      void saveCookies(jar);
       if (txErrors.length > 0 || status >= 500) set({ panelOpen: true, panelTab: 'errors' });
       void get().refreshDbInfo();
     } catch (err) {
+      if (get().projectId !== projectAtStart) return;
       set({
         navBusy: false,
         errors: [{ file: '', line: 0, severity: 'error', message: err instanceof Error ? err.message : String(err) }],
@@ -530,36 +791,20 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
         data:
           'PHP Flow Studio project export\n' +
           '================================\n\n' +
+          'Project: ' + s.projectName + '\n\n' +
           '1. Copy the project files into your web root (htdocs / www).\n' +
           '2. Import the database schema and demo rows:\n' +
           '     mysql -u root -p < schema.sql\n' +
           '3. If your MySQL credentials differ, update the new mysqli(...) calls in db.php.\n',
       });
-      downloadBlob(createZip(entries), 'php-flow-studio-project.zip', 'application/zip');
+      downloadBlob(createZip(entries), safeZipFileName(s.projectName), 'application/zip');
       get().showToast('ok', toastText('exportZipDone'));
     } catch {
       get().showToast('error', toastText('exportZipFail'));
     }
   },
 
-  loadTemplate: async (id) => {
-    const t = templateById(id);
-    set((s) => ({
-      files: { ...t.files },
-      fileOrder: [...t.order],
-      folders: [],
-      openTabs: [t.active],
-      activeTab: t.active,
-      templateId: t.id,
-      dirty: {},
-      editorEpoch: s.editorEpoch + 1,
-      history: [],
-      histIndex: -1,
-    }));
-    get().persistNow();
-    get().showToast('ok', toastText('tplLoaded'));
-    await get().navigate('/index.php', { push: true });
-  },
+  // ---------------------------------------------------------------- layout
 
   setSidebarTab: (tab) => {
     set((s) => (s.sidebarOpen && s.sidebarTab === tab ? { sidebarOpen: false } : { sidebarTab: tab, sidebarOpen: true }));
@@ -581,3 +826,38 @@ export const useStudioStore = create<StudioState>()((set, get) => ({
     if (get().toast?.nonce === nonce) set({ toast: null });
   },
 }));
+
+/** Switches the store + runtime + preview to a project record. */
+async function applyActiveProject(record: ProjectRecord, dbSnapshot: Record<string, Uint8Array | string>): Promise<void> {
+  const cookies = await loadCookies(record.id);
+  await studioRuntime.activateProject(record.id, dbSnapshot);
+  await setActiveProjectId(record.id);
+  useStudioStore.setState((s) => ({
+    projectId: record.id,
+    projectName: record.name,
+    files: { ...record.files },
+    fileOrder: [...record.fileOrder],
+    folders: [...(record.folders || [])],
+    openTabs: [...record.openTabs],
+    activeTab: record.activeTab,
+    templateId: record.templateId,
+    dirty: {},
+    editorEpoch: s.editorEpoch + 1,
+    url: '/index.php',
+    method: 'GET',
+    doc: '',
+    docNonce: s.docNonce + 1,
+    docStatus: 200,
+    history: [],
+    histIndex: -1,
+    navBusy: false,
+    transactions: [],
+    sqlLog: [],
+    session: {},
+    cookies,
+    errors: [],
+    dbInfo: [],
+    jump: null,
+  }));
+  await useStudioStore.getState().navigate('/index.php', { push: true });
+}

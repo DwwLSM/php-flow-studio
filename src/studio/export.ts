@@ -22,6 +22,11 @@ export interface ZipEntry {
   data: Uint8Array | string;
 }
 
+export interface ZipFile {
+  name: string;
+  data: Uint8Array;
+}
+
 export function createZip(entries: ZipEntry[]): Uint8Array {
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
@@ -89,6 +94,55 @@ export function createZip(entries: ZipEntry[]): Uint8Array {
     p += c.length;
   }
   out.set(eocd, p);
+  return out;
+}
+
+async function inflateRaw(raw: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress .zip files');
+  const stream = new Response(raw as unknown as BodyInit).body;
+  if (!stream) throw new Error('Could not read the compressed entry');
+  const inflated = stream.pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(inflated).arrayBuffer());
+}
+
+/** Reads a .zip archive (STORE or DEFLATE entries) into raw file bytes. */
+export async function readZip(bytes: Uint8Array): Promise<ZipFile[]> {
+  if (bytes.length < 22) throw new Error('Not a zip archive');
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const lowest = Math.max(0, bytes.length - 22 - 65535);
+  for (let i = bytes.length - 22; i >= lowest; i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('Not a zip archive');
+  const total = dv.getUint16(eocd + 10, true);
+  let offset = dv.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder('utf-8');
+  const out: ZipFile[] = [];
+  for (let i = 0; i < total; i++) {
+    if (offset + 46 > bytes.length || dv.getUint32(offset, true) !== 0x02014b50) throw new Error('Damaged zip central directory');
+    const method = dv.getUint16(offset + 10, true);
+    const compSize = dv.getUint32(offset + 20, true);
+    const nameLen = dv.getUint16(offset + 28, true);
+    const extraLen = dv.getUint16(offset + 30, true);
+    const commentLen = dv.getUint16(offset + 32, true);
+    const localOffset = dv.getUint32(offset + 42, true);
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLen));
+    offset += 46 + nameLen + extraLen + commentLen;
+    if (!name || name.endsWith('/')) continue;
+    if (localOffset + 30 > bytes.length || dv.getUint32(localOffset, true) !== 0x04034b50) throw new Error('Damaged zip entry: ' + name);
+    const lNameLen = dv.getUint16(localOffset + 26, true);
+    const lExtraLen = dv.getUint16(localOffset + 28, true);
+    const start = localOffset + 30 + lNameLen + lExtraLen;
+    if (start + compSize > bytes.length) throw new Error('Truncated zip entry: ' + name);
+    const raw = bytes.subarray(start, start + compSize);
+    if (method === 0) out.push({ name, data: raw.slice() });
+    else if (method === 8) out.push({ name, data: await inflateRaw(raw) });
+    else throw new Error('Unsupported zip compression method ' + method);
+  }
   return out;
 }
 

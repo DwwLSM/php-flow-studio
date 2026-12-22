@@ -1,20 +1,23 @@
+import { useRef } from 'react';
 import { useAppStore } from '../../state/store';
 import { biText, st } from '../studioI18n';
 import { useStudioStore } from '../studioStore';
 import { templates } from '../templates';
-import { IconDownload, IconFiles } from '../../components/Icons';
+import { IconDownload, IconFiles, IconUpload } from '../../components/Icons';
 
 export default function TemplatesPanel() {
   const language = useAppStore((s) => s.language);
   const templateId = useStudioStore((s) => s.templateId);
-  const loadTemplate = useStudioStore((s) => s.loadTemplate);
+  const openNewProjectDialog = useStudioStore((s) => s.openNewProjectDialog);
   const exportZip = useStudioStore((s) => s.exportZip);
   const exportSchema = useStudioStore((s) => s.exportSchema);
+  const importProjectZip = useStudioStore((s) => s.importProjectZip);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <div className="panel-scroll templates-panel">
       <div className="side-head">
-        <span className="side-title">{st(language, 'tplTitle')}</span>
+        <span className="side-title">{st(language, 'starterExamples')}</span>
       </div>
 
       <div className="tpl-list">
@@ -33,13 +36,17 @@ export default function TemplatesPanel() {
                   ))}
                 </span>
               </div>
-              {current ? (
-                <span className="starter-badge">{st(language, 'currentBadge')}</span>
-              ) : (
-                <button type="button" className="starter-btn" data-act="load-template-panel" onClick={() => void loadTemplate(t.id)}>
+              <div className="starter-side">
+                {current ? <span className="starter-badge">{st(language, 'currentBadge')}</span> : null}
+                <button
+                  type="button"
+                  className="starter-btn"
+                  data-act="clone-template-panel"
+                  onClick={() => openNewProjectDialog(t.id)}
+                >
                   {st(language, 'loadStarter')}
                 </button>
-              )}
+              </div>
             </div>
           );
         })}
@@ -57,7 +64,26 @@ export default function TemplatesPanel() {
           <IconFiles size={14} />
           <span>{st(language, 'dbExportSchema')}</span>
         </button>
+        <button type="button" className="export-btn" data-act="import-zip" onClick={() => fileRef.current?.click()}>
+          <IconUpload size={14} />
+          <span>{st(language, 'tplImportZip')}</span>
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".zip,application/zip"
+          className="import-file-input"
+          data-act="import-zip-input"
+          aria-label={st(language, 'tplImportZip')}
+          onChange={(e) => {
+            const input = e.currentTarget;
+            const file = input.files && input.files[0];
+            input.value = '';
+            if (file) void importProjectZip(file);
+          }}
+        />
       </div>
+      <p className="export-hint import-hint">{st(language, 'tplImportHint')}</p>
     </div>
   );
 }

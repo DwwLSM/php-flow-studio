@@ -40,6 +40,25 @@ const studioHighlight = HighlightStyle.define([
   { tag: [t.meta, t.processingInstruction], color: '#fbbf24' },
 ]);
 
+// Explicit dark CodeMirror theme: the Studio editor sits on a dark surface, so
+// the default light base theme (black caret, pale selection) is unreadable.
+const studioTheme = EditorView.theme(
+  {
+    '&': { color: '#e7eefb', backgroundColor: 'transparent', height: '100%' },
+    '.cm-content': { caretColor: '#F8FAFC' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#F8FAFC', borderLeftWidth: '2px', marginLeft: '-1px' },
+    '.cm-activeLine': { backgroundColor: 'rgba(56, 189, 248, 0.08)' },
+    '.cm-activeLineGutter': { backgroundColor: 'rgba(56, 189, 248, 0.1)', color: '#bfe6ff' },
+    // Child selector beats CodeMirror's base &dark selection background.
+    '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+      backgroundColor: 'rgba(56, 189, 248, 0.32)',
+    },
+    '.cm-content ::selection': { backgroundColor: 'rgba(56, 189, 248, 0.32)' },
+    '&.cm-focused': { outline: 'none' },
+  },
+  { dark: true },
+);
+
 const setErrorLines = StateEffect.define<number[]>();
 
 const errorField = StateField.define<DecorationSet>({
@@ -116,6 +135,7 @@ export default function StudioEditor() {
         closeBrackets(),
         foldGutter(),
         syntaxHighlighting(studioHighlight, { fallback: true }),
+        studioTheme,
         errorField,
         keymap.of([
           {

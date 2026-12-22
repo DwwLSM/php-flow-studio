@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import Header from './components/Header';
 import EditorPane from './components/EditorPane';
 import FlowCanvas from './components/FlowCanvas';
@@ -6,6 +6,7 @@ import BottomDock from './components/BottomDock';
 import GlossaryProvider from './components/GlossaryProvider';
 import { BASE_STEP_MS, useAppStore } from './state/store';
 import { tr } from './i18n';
+import { errorMessage, isStaleChunkMessage, recoverFromStaleChunk } from './bootGuard';
 
 // Web Studio is code-split: the Learning Theater never downloads the
 // PHP-Wasm runtime unless `#/studio` is actually opened.
@@ -80,6 +81,44 @@ function StudioBoot() {
   );
 }
 
+function StudioLoadError({ error }: { error: unknown }) {
+  const language = useAppStore((s) => s.language);
+  const msg = errorMessage(error);
+  const stale = isStaleChunkMessage(msg);
+  return (
+    <div className="studio-boot">
+      <div className="studio-boot-card studio-boot-card--error" role="alert" data-boot-error={stale ? 'stale' : 'studio'}>
+        <div className="studio-boot-error">
+          <strong>{stale ? tr(language, 'bootFailStaleTitle') : tr(language, 'studioLoadFailTitle')}</strong>
+          <span>{stale ? tr(language, 'bootFailStaleBody') : tr(language, 'studioLoadFailBody')}</span>
+          <button type="button" data-act="boot-reload" onClick={() => window.location.reload()}>
+            {tr(language, 'reloadPage')}
+          </button>
+          <code>{msg}</code>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Stale Studio chunk (old index.html after a deploy) → one guarded reload. */
+class StudioLoadBoundary extends Component<{ children: ReactNode }, { error: unknown }> {
+  state: { error: unknown } = { error: null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+
+  componentDidCatch(error: unknown) {
+    recoverFromStaleChunk(error);
+  }
+
+  render() {
+    if (this.state.error) return <StudioLoadError error={this.state.error} />;
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const route = useHashRoute();
   useDebouncedRecompute();
@@ -92,9 +131,11 @@ export default function App() {
 
   if (route === 'studio') {
     return (
-      <Suspense fallback={<StudioBoot />}>
-        <StudioApp />
-      </Suspense>
+      <StudioLoadBoundary>
+        <Suspense fallback={<StudioBoot />}>
+          <StudioApp />
+        </Suspense>
+      </StudioLoadBoundary>
     );
   }
 

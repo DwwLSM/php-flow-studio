@@ -122,6 +122,33 @@ def studio_rail(page, tab):
         page.wait_for_timeout(280)
 
 
+def pick_project(page, name):
+    page.locator('[data-act="project-switcher"]').click()
+    page.wait_for_timeout(220)
+    row = page.locator(".project-menu .pm-row").filter(has=page.locator(".pm-name", has_text=re.compile("^" + re.escape(name) + "$")))
+    row.locator('[data-act="project-switch"]').click()
+    page.wait_for_timeout(950)
+
+
+def studio_topbar_metrics(page):
+    return page.evaluate(
+        """() => {
+          const bar = document.querySelector('.studio-topbar');
+          const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right) }; };
+          const kids = [...bar.children].filter((c) => getComputedStyle(c).display !== 'none');
+          const mids = new Set(kids.map((k) => { const b = k.getBoundingClientRect(); return Math.round(b.y + b.height / 2); }));
+          return { overflow: bar.scrollWidth - bar.clientWidth, mids: mids.size, vw: innerWidth, hbar: Math.round(bar.getBoundingClientRect().height),
+            sw: r(document.querySelector('[data-act="project-switcher"]')),
+            np: r(document.querySelector('[data-act="new-project"]')),
+            save: r(document.querySelector('[data-act="studio-save"]')),
+            lang: r(document.querySelector('.studio-topbar .lang-switch')),
+            gear: r(document.querySelector('.studio-topbar .settings-wrap')),
+            npText: document.querySelector('[data-act="new-project"]').innerText,
+            right: Math.max(...kids.map((k) => k.getBoundingClientRect().right)) };
+        }"""
+    )
+
+
 def card_rect(page):
     return page.evaluate(
         """() => { const c = document.querySelector('.glossary-card'); if (!c) return null;
@@ -785,15 +812,20 @@ with sync_playwright() as p:
     check("Q7 quick SQL runner returns the live count", "N" in qr and "2" in qr and "Session" not in qr, qr[:60])
     studio_rail(page, "explorer")
     page.wait_for_timeout(140)
-    page.locator('[data-template="login"] [data-act="load-template"]').click()
+    page.locator('[data-template="login"] [data-act="clone-template"]').click()
+    page.wait_for_selector('[data-dialog="new-project"]', timeout=5000)
+    dlg_name = page.locator('[data-field="project-name"]').input_value()
+    dlg_on = page.locator('[data-template-option="login"].is-on').count()
+    check("Q8 starter Clone opens the New Project dialog preset to that template", dlg_name == "login-app" and dlg_on == 1, [dlg_name, dlg_on])
+    page.locator('[data-act="create-project"]').click()
     fr.locator("h1", has_text="Sign in").wait_for(timeout=15000)
     page.wait_for_function("() => document.querySelectorAll('.tree-file').length >= 6", timeout=8000)
     page.wait_for_timeout(200)
     tabs_now = page.locator(".tab").all_inner_texts()
     sign_h1 = fr.locator("h1").inner_text()
     tree_count = page.locator(".tree-file").count()
-    q8_ok = tree_count >= 6 and "Sign in" in sign_h1 and tabs_now == ["index.php"]
-    check("Q8 loading a starter swaps files, tabs and preview", q8_ok, [tabs_now, tree_count, sign_h1[:30]])
+    q8_ok = tree_count >= 6 and "Sign in" in sign_h1 and tabs_now == ["index.php"] and page.locator('[data-act="project-switcher"]').inner_text() == "login-app"
+    check("Q8 cloning a starter creates a new project with its files, tabs and preview", q8_ok, [tabs_now, tree_count, sign_h1[:30], page.locator('[data-act="project-switcher"]').inner_text()])
     cm_txt = page.locator(".cm-content").inner_text()
     check("Q9 editor shows the new template source", "session_start" in cm_txt and "Location: dashboard.php" in cm_txt, cm_txt[:70].replace("\n", " "))
     fr.locator('input[name="password"]').fill("secret123")
@@ -814,13 +846,19 @@ with sync_playwright() as p:
     page.wait_for_timeout(1600)
     fr = page.frame_locator(".preview-frame")
     fr.locator("h1", has_text="Welcome back, alice!").wait_for(timeout=20000)
-    check("Q14 reload restores project, database, cookies and session", page.locator('[data-act="pv-url"]').input_value() == "/dashboard.php" and page.locator(".side-title").first.inner_text() == "檔案總管", [page.locator('[data-act="pv-url"]').input_value(), page.locator(".side-title").first.inner_text()])
+    check("Q14 reload restores project, database, cookies and session", page.locator('[data-act="pv-url"]').input_value() == "/dashboard.php" and page.locator(".side-title").first.inner_text() == "檔案總管" and page.locator('[data-act="project-switcher"]').inner_text() == "login-app", [page.locator('[data-act="pv-url"]').input_value(), page.locator(".side-title").first.inner_text(), page.locator('[data-act="project-switcher"]').inner_text()])
     page.evaluate("() => document.querySelector('.studio-topbar [data-lang=\"en\"]').click()")
     page.wait_for_timeout(320)
     studio_rail(page, "templates")
-    page.locator('[data-template-card="blank"] [data-act="load-template-panel"]').click()
+    page.locator('[data-template-card="blank"] [data-act="clone-template-panel"]').click()
+    page.wait_for_selector('[data-dialog="new-project"]', timeout=5000)
+    blank_dlg_name = page.locator('[data-field="project-name"]').input_value()
+    page.locator('[data-act="create-project"]').click()
     fr.locator("h1", has_text="Hello from PHP").wait_for(timeout=15000)
-    check("Q15 blank template renders a loop and a date", "Server time:" in fr.locator("body").inner_text())
+    studio_rail(page, "explorer")
+    page.wait_for_timeout(260)
+    blank_body = fr.locator("body").inner_text()
+    check("Q15 Blank starter clones a minimal index.php + style.css project", blank_dlg_name == "untitled-php-app" and "Edit index.php" in blank_body and page.locator(".tree-file").count() == 2, [blank_dlg_name, blank_body[:60], page.locator(".tree-file").count()])
     page.locator(".cm-content").click()
     page.keyboard.press("Control+a")
     page.keyboard.type("<?php undefined_helper_fn();")
@@ -837,8 +875,14 @@ with sync_playwright() as p:
     check("Q20 clicking an error jumps to the file and keeps it open", page.locator(".editor-host").is_visible() and page.locator(".cm-line.cm-studio-error").count() >= 1)
     shot(page, "19-studio-error")
     studio_rail(page, "templates")
-    page.locator('[data-template-card="guestbook"] [data-act="load-template-panel"]').click()
+    page.locator('[data-template-card="guestbook"] [data-act="clone-template-panel"]').click()
+    page.wait_for_selector('[data-dialog="new-project"]', timeout=5000)
+    gb_dlg_name = page.locator('[data-field="project-name"]').input_value()
+    page.locator('[data-act="create-project"]').click()
     fr.locator("h1", has_text="Guestbook").wait_for(timeout=15000)
+    fr.locator(".pill", has_text="1 entry").wait_for(timeout=8000)
+    page.wait_for_timeout(400)
+    check("Q21 cloning Guestbook creates an isolated project (1 seed entry, not the earlier 2)", gb_dlg_name == "guestbook-app-2" and page.locator(".tab").all_inner_texts() == ["index.php"] and page.locator('[data-act="project-switcher"]').inner_text() == "guestbook-app-2", [gb_dlg_name, fr.locator(".pill").inner_text(), page.locator('[data-act="project-switcher"]').inner_text()])
     page.locator('[data-act="pv-mobile"]').click()
     page.wait_for_timeout(280)
     check("Q21 desktop/mobile preview toggle", page.locator(".preview-stage.is-mobile").count() == 1)
@@ -864,6 +908,7 @@ with sync_playwright() as p:
     zf = zipfile.ZipFile(zip_path)
     names = zf.namelist()
     check("Q23 export .zip is a valid archive with project files + schema.sql", zf.testzip() is None and "index.php" in names and "db.php" in names and "style.css" in names and "schema.sql" in names and "README.txt" in names, names)
+    check("Q23a export .zip is named after the active project", dl.value.suggested_filename == "guestbook-app-2.zip", dl.value.suggested_filename)
     schema_txt = zf.read("schema.sql").decode("utf-8")
     check("Q24 schema.sql is MySQL-compatible DDL with data", "CREATE DATABASE IF NOT EXISTS" in schema_txt and "AUTO_INCREMENT" in schema_txt and "INSERT INTO" in schema_txt, schema_txt[:70].replace("\n", " "))
     schema_path = os.path.join(dl_dir, "schema.sql")
@@ -891,6 +936,178 @@ with sync_playwright() as p:
     page.evaluate("() => window.scrollTo(0, 0)")
     page.wait_for_timeout(300)
 
+    # ---------- R. v3 multi-project workspaces ----------
+    page.locator('[data-act="settings"]').click()
+    page.wait_for_timeout(220)
+    page.locator('[data-act="open-studio"]').click()
+    page.wait_for_selector(".studio", timeout=60000)
+    page.wait_for_timeout(700)
+    fr = page.frame_locator(".preview-frame")
+    fr.locator("h1", has_text="Guestbook").wait_for(timeout=20000)
+    page.wait_for_timeout(400)
+    check("R1 Studio reopens on the last active project with switcher + New Project", page.locator('[data-act="project-switcher"]').inner_text() == "guestbook-app-2" and page.locator('[data-act="new-project"]').inner_text() == "+ New Project", [page.locator('[data-act="project-switcher"]').inner_text(), page.locator('[data-act="new-project"]').inner_text()])
+    page.locator('[data-act="project-switcher"]').click()
+    page.wait_for_timeout(240)
+    sections = page.locator(".project-menu .pm-section").all_inner_texts()
+    check("R2 switcher separates MY PROJECTS from STARTER EXAMPLES", sections == ["MY PROJECTS", "STARTER EXAMPLES"], sections)
+    menu_names = page.locator(".project-menu .pm-row .pm-name").all_inner_texts()
+    check("R3 saved projects are listed apart from starter examples", all(n in menu_names for n in ["guestbook-app", "guestbook-app-2", "login-app", "untitled-php-app"]) and "Simple Guestbook CRUD" in menu_names, menu_names)
+    page.locator(".project-menu .pm-row").filter(has=page.locator(".pm-name", has_text=re.compile("^guestbook-app$"))).locator('[data-act="project-switch"]').click()
+    fr.locator("h1", has_text="Guestbook").wait_for(timeout=15000)
+    fr.locator(".pill", has_text="2 entries").wait_for(timeout=10000)
+    page.wait_for_timeout(300)
+    check("R4 original project kept its rows (the other project's reset was isolated)", page.locator('[data-act="project-switcher"]').inner_text() == "guestbook-app" and fr.locator(".pill").inner_text() == "2 entries", [page.locator('[data-act="project-switcher"]').inner_text(), fr.locator(".pill").inner_text()])
+
+    page.locator('[data-act="new-project"]').click()
+    page.wait_for_selector('[data-dialog="new-project"]', timeout=5000)
+    default_name = page.locator('[data-field="project-name"]').input_value()
+    blank_on = page.locator('[data-template-option="blank"].is-on').count()
+    check("R5 New Project dialog defaults to the next free untitled name + Blank option", default_name == "untitled-php-app-2" and blank_on == 1, [default_name, blank_on])
+    page.locator('[data-field="project-name"]').fill("project-alpha")
+    page.locator('[data-act="create-project"]').click()
+    fr.locator("h1", has_text="Hello from PHP").wait_for(timeout=15000)
+    page.wait_for_timeout(500)
+    check("R6 Blank project opens index.php + style.css as a fresh project", page.locator(".tab").all_inner_texts() == ["index.php"] and page.locator(".tree-file").count() == 2 and page.locator('[data-act="project-switcher"]').inner_text() == "project-alpha", [page.locator(".tab").all_inner_texts(), page.locator(".tree-file").count(), page.locator('[data-act="project-switcher"]').inner_text()])
+    studio_rail(page, "database")
+    page.wait_for_timeout(320)
+    check("R7 new Blank project starts with an empty virtual database", page.locator(".db-card").count() == 0 and page.locator(".db-empty-hint").count() == 1, page.locator(".db-card").count())
+    studio_rail(page, "explorer")
+    page.wait_for_timeout(220)
+
+    page.locator('[data-act="new-file"]').click()
+    page.wait_for_timeout(180)
+    page.locator(".tree-create .tree-input").fill("notes.txt")
+    page.locator(".tree-create .tree-input").press("Enter")
+    page.wait_for_timeout(320)
+    page.locator(".editor-host .cm-content").click()
+    page.keyboard.type("alpha-note")
+    page.wait_for_timeout(700)
+    check("R8 project files can be added and edited", page.locator(".tab").all_inner_texts() == ["index.php", "notes.txt"] and page.locator(".tree-file .tree-name").all_inner_texts() == ["index.php", "notes.txt", "style.css"], [page.locator(".tab").all_inner_texts(), page.locator(".tree-file .tree-name").all_inner_texts()])
+
+    page.locator('[data-act="new-project"]').click()
+    page.wait_for_selector('[data-dialog="new-project"]', timeout=5000)
+    page.locator('[data-template-option="dual"]').click()
+    follows = page.locator('[data-field="project-name"]').input_value()
+    page.locator('[data-template-option="blank"]').click()
+    back_default = page.locator('[data-field="project-name"]').input_value()
+    page.locator('[data-field="project-name"]').fill("guestbook-app")
+    page.wait_for_timeout(180)
+    dup_err = page.locator('[data-error="project-name"]').inner_text()
+    create_disabled = page.locator('[data-act="create-project"]').is_disabled()
+    check("R9 dialog follows template defaults and blocks duplicate names", follows == "dual-db-app" and back_default == "untitled-php-app-2" and "already exists" in dup_err and create_disabled, [follows, back_default, dup_err, create_disabled])
+    page.locator('[data-field="project-name"]').fill("project-beta")
+    page.locator('[data-template-option="guestbook"]').click()
+    page.locator('[data-act="create-project"]').click()
+    fr.locator("h1", has_text="Guestbook").wait_for(timeout=15000)
+    fr.locator(".pill", has_text="1 entry").wait_for(timeout=8000)
+    page.wait_for_timeout(400)
+    check("R10 starter template clones into a fresh project with isolated data", page.locator('[data-act="project-switcher"]').inner_text() == "project-beta" and page.locator(".tree-file").count() == 3 and fr.locator(".pill").inner_text() == "1 entry", [page.locator('[data-act="project-switcher"]').inner_text(), fr.locator(".pill").inner_text()])
+
+    pick_project(page, "project-alpha")
+    fr.locator("h1", has_text="Hello from PHP").wait_for(timeout=15000)
+    page.wait_for_timeout(600)
+    check("R11 switching projects restores files, open tabs and the active file", page.locator(".tab").all_inner_texts() == ["index.php", "notes.txt"] and "alpha-note" in page.locator(".editor-host .cm-content").inner_text(), [page.locator(".tab").all_inner_texts(), page.locator(".editor-host .cm-content").inner_text()[:40]])
+    shot(page, "20-studio-projects")
+
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector(".studio .cm-content", timeout=90000)
+    page.wait_for_timeout(1500)
+    fr = page.frame_locator(".preview-frame")
+    fr.locator("h1", has_text="Hello from PHP").wait_for(timeout=20000)
+    check("R12 reload restores the active project, its tabs and file contents", page.locator('[data-act="project-switcher"]').inner_text() == "project-alpha" and page.locator(".tab").all_inner_texts() == ["index.php", "notes.txt"] and "alpha-note" in page.locator(".editor-host .cm-content").inner_text(), [page.locator('[data-act="project-switcher"]').inner_text(), page.locator(".tab").all_inner_texts()])
+
+    page.locator('[data-act="project-switcher"]').click()
+    page.wait_for_timeout(250)
+    page.locator(".project-menu .pm-row.is-active [data-act=\"project-duplicate\"]").click()
+    page.wait_for_timeout(1200)
+    dup_name = page.locator('[data-act="project-switcher"]').inner_text()
+    check("R13 duplicating a project switches to an independent copy", dup_name == "project-alpha-copy" and "alpha-note" in page.locator(".editor-host .cm-content").inner_text(), dup_name)
+    page.locator('[data-act="project-switcher"]').click()
+    page.wait_for_timeout(250)
+    page.locator(".project-menu .pm-row.is-active [data-act=\"project-rename\"]").click()
+    page.locator(".project-menu .pm-input").fill("alpha-renamed")
+    page.locator(".project-menu .pm-input").press("Enter")
+    page.wait_for_timeout(550)
+    check("R14 inline rename updates the active project", page.locator('[data-act="project-switcher"]').inner_text() == "alpha-renamed", page.locator('[data-act="project-switcher"]').inner_text())
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(220)
+
+    page.locator('[data-act="project-switcher"]').click()
+    page.wait_for_timeout(250)
+    page.locator(".project-menu .pm-row").filter(has=page.locator(".pm-name", has_text=re.compile("^project-beta$"))).locator('[data-act="project-delete"]').click()
+    page.wait_for_timeout(220)
+    confirm_txt = page.locator("[data-confirm-delete]").inner_text()
+    check("R15 delete asks for an inline confirmation", "project-beta" in confirm_txt and page.locator('[data-act="confirm-project-delete"]').count() == 1, confirm_txt[:90])
+    page.locator('[data-act="confirm-project-delete"]').click()
+    page.wait_for_timeout(950)
+    names_after = page.evaluate("() => new Promise((res) => { const r = indexedDB.open('php-flow-studio-studio', 2); r.onsuccess = () => { const db = r.result; const q = db.transaction('projects', 'readonly').objectStore('projects').getAll(); q.onsuccess = () => { db.close(); res(q.result.map(p => p.name)); }; }; })")
+    check("R16 confirming removes the project from storage", "project-beta" not in names_after and "project-alpha" in names_after and "alpha-renamed" in names_after and "guestbook-app" in names_after and "guestbook-app-2" in names_after, names_after)
+
+    page.locator('[data-act="project-switcher"]').click()
+    page.wait_for_timeout(250)
+    starter_names = page.locator(".project-menu .pm-row--starter .pm-name").all_inner_texts()
+    check("R17 switcher lists the four starter examples separately", len(starter_names) == 4 and "Dual-Database Sync Demo" in starter_names and "Blank PHP + HTML + CSS" in starter_names, starter_names)
+    page.locator('[data-starter="dual"] [data-act="project-clone-starter"]').click()
+    page.wait_for_selector('[data-dialog="new-project"]', timeout=5000)
+    dual_name = page.locator('[data-field="project-name"]').input_value()
+    page.locator('[data-act="create-project"]').click()
+    fr.locator("h1", has_text="Dual-Database Sync").wait_for(timeout=15000)
+    page.wait_for_timeout(500)
+    check("R18 starter clone from the switcher creates a new project and keeps the rest", dual_name == "dual-db-app" and page.locator('[data-act="project-switcher"]').inner_text() == "dual-db-app" and page.locator(".tab").all_inner_texts() == ["index.php"], [dual_name, page.locator('[data-act="project-switcher"]').inner_text()])
+
+    import_dir = SHOTS or ".tmp"
+    os.makedirs(import_dir, exist_ok=True)
+    import_zip = os.path.join(import_dir, "import-me.zip")
+    with zipfile.ZipFile(import_zip, "w", zipfile.ZIP_DEFLATED) as zf_imp:
+        zf_imp.writestr("index.php", "<?php $name = 'Imported App'; ?>\n<!doctype html><html><head><link rel=\"stylesheet\" href=\"style.css\"></head><body><h1><?= htmlspecialchars($name) ?></h1></body></html>")
+        zf_imp.writestr("style.css", "body{font-family:sans-serif}")
+        zf_imp.writestr("pages/about.php", "<?php echo 'about';")
+        zf_imp.writestr("logo.png", bytes([0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 1]))
+    studio_rail(page, "templates")
+    page.wait_for_timeout(300)
+    page.locator('[data-act="import-zip-input"]').set_input_files(import_zip)
+    fr.locator("h1", has_text="Imported App").wait_for(timeout=15000)
+    page.wait_for_timeout(500)
+    studio_rail(page, "explorer")
+    page.wait_for_timeout(300)
+    check("R19 Import .zip creates a new project with its text files (binary skipped)", page.locator('[data-act="project-switcher"]').inner_text() == "import-me" and page.locator(".tab").all_inner_texts() == ["index.php"] and page.locator(".tree-file .tree-name").all_inner_texts() == ["about.php", "index.php", "style.css"] and page.locator(".tree-dir .tree-name").all_inner_texts() == ["pages"], [page.locator('[data-act="project-switcher"]').inner_text(), page.locator(".tree-file .tree-name").all_inner_texts()])
+
+    for w, h in [(1440, 900), (1024, 768), (768, 800), (390, 844)]:
+        page.set_viewport_size({"width": w, "height": h})
+        page.wait_for_timeout(480)
+        base_m = None
+        good = True
+        detail = []
+        for lang in ["en", "zh-Hans", "zh-Hant"]:
+            page.locator('.studio-topbar [data-lang="' + lang + '"]').click()
+            page.wait_for_timeout(240)
+            m = studio_topbar_metrics(page)
+            ok = m["overflow"] <= 1 and m["mids"] == 1 and m["right"] <= w + 0.5 and m["hbar"] <= 60 and bool(m["npText"].strip())
+            if base_m is None:
+                base_m = m
+            else:
+                for key in ["sw", "np", "save", "lang", "gear"]:
+                    if not m[key] or not base_m[key] or abs(m[key]["x"] - base_m[key]["x"]) > 0.6 or abs(m[key]["w"] - base_m[key]["w"]) > 0.6:
+                        ok = False
+            good = good and ok
+            detail.append((lang, m["overflow"], m["mids"], m["right"], m["npText"]))
+        check("R20 top bar is single-row, overflow-free and shift-free at " + str(w), good, detail)
+        if w == 390:
+            page.locator('.studio-topbar [data-lang="en"]').click()
+            page.wait_for_timeout(240)
+            m390 = studio_topbar_metrics(page)
+            vis = [page.locator(sel).is_visible() for sel in ['[data-act="project-switcher"]', '[data-act="new-project"]', '[data-act="studio-save"]', '.studio-topbar .lang-switch button[data-lang="en"]', '.studio-topbar [data-act="settings"]']]
+            check("R21 at 390px switcher and + New stay visible with a compact label", all(vis) and m390["npText"] == "+ New" and m390["right"] <= 390.5 and m390["sw"]["w"] > 60, [m390["npText"], m390["right"], m390["sw"]])
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(450)
+    page.locator('.studio-topbar [data-act="settings"]').click()
+    page.wait_for_timeout(230)
+    page.locator('[data-act="open-theater"]').click()
+    page.wait_for_timeout(850)
+    check("R22 Studio settings gear returns to the Learning Theater", page.locator(".topbar").count() == 1 and page.locator(".workspace").count() == 1 and page.evaluate("() => location.hash") in ("#/", ""), page.evaluate("() => location.hash"))
+    page.evaluate("() => window.scrollTo(0, 0)")
+    page.wait_for_timeout(250)
+
     # ---------- L. responsive ----------
     page.set_viewport_size({"width": 1024, "height": 768})
     page.wait_for_timeout(600)
@@ -911,6 +1128,152 @@ with sync_playwright() as p:
     check("M1 no console errors", len(console_errors) == 0, console_errors[:4])
     check("M2 no uncaught page errors", len(page_errors) == 0, page_errors[:4])
     check("M3 no 404/failed responses", len(bad_responses) == 0, bad_responses[:4])
+
+    # ---------- S. v3 stale-chunk recovery & legacy migration ----------
+    ctx_s1 = browser.new_context(viewport={"width": 1280, "height": 800})
+    ps1 = ctx_s1.new_page()
+    s1_errs = []
+    ps1.on("console", lambda m: s1_errs.append(m.text) if m.type == "error" else None)
+    ps1.on("pageerror", lambda e: s1_errs.append("PAGEERR:" + str(e)))
+    ps1.goto(URL, wait_until="domcontentloaded")
+    ps1.wait_for_selector(".react-flow__node", timeout=120000)
+    ps1.evaluate("""() => new Promise((resolve, reject) => {
+      const req = indexedDB.open('php-flow-studio-studio', 1);
+      req.onupgradeneeded = () => { const db = req.result; db.createObjectStore('kv'); db.createObjectStore('dbFiles'); };
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction(['kv', 'dbFiles'], 'readwrite');
+        tx.objectStore('kv').put({ files: { '/index.php': '<?php echo "MIGRATED-OK";', '/style.css': 'body{}' }, fileOrder: ['/index.php', '/style.css'], folders: [], openTabs: ['/index.php'], activeTab: '/index.php', templateId: 'blank', savedAt: 1730000000000 }, 'project');
+        tx.objectStore('kv').put({ legacy: 'cookie' }, 'cookies');
+        tx.objectStore('dbFiles').put('SQLITE-LEGACY', '/persist/dbs/localhost__demo_app.sqlite');
+        tx.oncomplete = () => { db.close(); resolve(true); };
+        tx.onerror = () => reject(tx.error);
+      };
+      req.onerror = () => reject(req.error);
+    })""")
+    ps1.goto(URL + "#/studio", wait_until="domcontentloaded")
+    ps1.wait_for_selector(".studio .cm-content", timeout=180000)
+    fr_s1 = ps1.frame_locator(".preview-frame")
+    fr_s1.get_by_text("MIGRATED-OK").wait_for(timeout=20000)
+    ps1.wait_for_timeout(900)
+    legacy_state = ps1.evaluate("""() => new Promise((res) => { const r = indexedDB.open('php-flow-studio-studio', 2); r.onsuccess = () => { const db = r.result; const tx = db.transaction(['projects', 'projectDb', 'kv', 'dbFiles'], 'readonly'); const out = {}; const a = tx.objectStore('projects').getAll(); a.onsuccess = () => out.projects = a.result.map((p) => ({ name: p.name, files: Object.keys(p.files) })); const b = tx.objectStore('projectDb').getAll(); b.onsuccess = () => out.db = b.result.map((x) => Object.keys(x)); const c = tx.objectStore('kv').openCursor(); out.kv = []; c.onsuccess = () => { const cur = c.result; if (cur) { out.kv.push(String(cur.key)); cur.continue(); } }; tx.oncomplete = () => { db.close(); res(out); }; }; })""")
+    legacy_db_ok = any("/persist/dbs/localhost__demo_app.sqlite" in keys for keys in legacy_state.get("db", []))
+    legacy_cookie_ok = any(k.startswith("cookies:") for k in legacy_state.get("kv", []))
+    check("S1 legacy v2 workspace migrates into one saved project (files, cookies, DB snapshot)", ps1.locator('[data-act="project-switcher"]').inner_text() == "untitled-php-app" and legacy_state["projects"] == [{"name": "untitled-php-app", "files": ["/index.php", "/style.css"]}] and legacy_db_ok and legacy_cookie_ok and "project" not in legacy_state["kv"] and "cookies" not in legacy_state["kv"], legacy_state)
+    ps1.reload(wait_until="domcontentloaded")
+    ps1.wait_for_selector(".studio .cm-content", timeout=90000)
+    ps1.wait_for_timeout(1100)
+    count_after = ps1.evaluate("() => new Promise((res) => { const r = indexedDB.open('php-flow-studio-studio', 2); r.onsuccess = () => { const db = r.result; const q = db.transaction('projects', 'readonly').objectStore('projects').count(); q.onsuccess = () => { db.close(); res(q.result); }; }; })")
+    check("S2 migrated project is not duplicated on reload", count_after == 1 and ps1.locator('[data-act="project-switcher"]').inner_text() == "untitled-php-app", count_after)
+    check("S3 legacy migration run stays error-free", len(s1_errs) == 0, s1_errs[:4])
+    ctx_s1.close()
+
+    ctx_s4 = browser.new_context(viewport={"width": 1280, "height": 800})
+    ps4 = ctx_s4.new_page()
+    st4 = {"navs": 0, "blocked": 0}
+    ps4.on("framenavigated", lambda f: st4.__setitem__("navs", st4["navs"] + 1) if f == ps4.main_frame else None)
+
+    def s4_route(route):
+        if st4["navs"] <= 1:
+            st4["blocked"] += 1
+            route.fulfill(status=404, content_type="text/javascript", body="")
+        else:
+            route.continue_()
+
+    ctx_s4.route("**/assets/App-*.js", s4_route)
+    ps4.goto(URL, wait_until="domcontentloaded")
+    ps4.wait_for_selector(".topbar", timeout=120000)
+    ps4.wait_for_timeout(500)
+    flag_s4 = ps4.evaluate("() => sessionStorage.getItem('php-flow-studio:stale-chunk-reload')")
+    check("S4 stale App chunk triggers exactly one guarded reload and then boots", st4["navs"] == 2 and st4["blocked"] >= 1 and flag_s4 == "1" and ps4.locator(".boot-error").count() == 0, [st4, flag_s4])
+    ctx_s4.close()
+
+    ctx_s5 = browser.new_context(viewport={"width": 1280, "height": 800})
+    ps5 = ctx_s5.new_page()
+    st5 = {"navs": 0, "blocked": 0}
+    ps5.on("framenavigated", lambda f: st5.__setitem__("navs", st5["navs"] + 1) if f == ps5.main_frame else None)
+
+    def s5_route(route):
+        st5["blocked"] += 1
+        route.fulfill(status=404, content_type="text/javascript", body="")
+
+    ctx_s5.route("**/assets/App-*.js", s5_route)
+    ps5.goto(URL, wait_until="domcontentloaded")
+    ps5.wait_for_selector("[data-boot-error]", timeout=120000)
+    ps5.wait_for_timeout(600)
+    txt_s5 = ps5.locator("[data-boot-error]").inner_text()
+    check("S5 persistent chunk failure shows an accurate cache/new-version message", ps5.locator("[data-boot-error]").get_attribute("data-boot-error") == "stale" and "new version" in txt_s5.lower() and "cached" in txt_s5.lower() and "webassembly" not in txt_s5.lower() and ps5.locator('[data-act="boot-reload"]').count() == 1, txt_s5[:140])
+    check("S6 guarded reload never loops (one reload, no Wasm error screen)", st5["navs"] == 2 and "WebAssembly engine failed" not in txt_s5, st5)
+    ctx_s5.close()
+
+    ctx_s7 = browser.new_context(viewport={"width": 1280, "height": 800})
+    ps7 = ctx_s7.new_page()
+    st7 = {"navs": 0, "blocked": 0}
+    ps7.on("framenavigated", lambda f: st7.__setitem__("navs", st7["navs"] + 1) if f == ps7.main_frame else None)
+
+    def s7_route(route):
+        if st7["navs"] <= 1:
+            st7["blocked"] += 1
+            route.fulfill(status=404, content_type="text/javascript", body="")
+        else:
+            route.continue_()
+
+    ctx_s7.route("**/assets/StudioApp-*.js", s7_route)
+    ps7.goto(URL + "#/studio", wait_until="domcontentloaded")
+    ps7.wait_for_selector(".studio .cm-content", timeout=180000)
+    ps7.wait_for_timeout(500)
+    check("S7 stale Studio chunk reloads keeping #/studio and boots", st7["navs"] == 2 and st7["blocked"] >= 1 and ps7.evaluate("() => location.hash") == "#/studio" and ps7.evaluate("() => sessionStorage.getItem('php-flow-studio:stale-chunk-reload')") == "1", st7)
+    ctx_s7.close()
+
+    ctx_s8 = browser.new_context(viewport={"width": 1280, "height": 800})
+    ps8 = ctx_s8.new_page()
+    st8 = {"navs": 0, "blocked": 0}
+    ps8.on("framenavigated", lambda f: st8.__setitem__("navs", st8["navs"] + 1) if f == ps8.main_frame else None)
+
+    def s8_route(route):
+        st8["blocked"] += 1
+        route.fulfill(status=404, content_type="text/javascript", body="")
+
+    ctx_s8.route("**/assets/StudioApp-*.js", s8_route)
+    ps8.goto(URL + "#/studio", wait_until="domcontentloaded")
+    ps8.wait_for_selector("[data-boot-error]", timeout=150000)
+    ps8.wait_for_timeout(600)
+    txt_s8 = ps8.locator("[data-boot-error]").inner_text()
+    check("S8 persistent Studio chunk failure falls back to the cache message after one reload", ps8.locator("[data-boot-error]").get_attribute("data-boot-error") == "stale" and "webassembly" not in txt_s8.lower() and st8["navs"] == 2 and ps8.evaluate("() => location.hash") == "#/studio", [txt_s8[:90], st8])
+    ctx_s8.close()
+
+    # ---------- T. dark-mode editor caret, selection & active line ----------
+    CARET_JS = """(root) => { const q = (s) => document.querySelector(root + ' ' + s); const cs = (el) => el ? getComputedStyle(el) : null; const c = q('.cm-cursor'); const sel = q('.cm-selectionBackground'); const line = q('.cm-activeLine'); return { cursor: c ? [cs(c).borderLeftColor, cs(c).borderLeftWidth] : null, sel: sel ? cs(sel).backgroundColor : null, active: line ? cs(line).backgroundColor : null }; }"""
+    ctx_t = browser.new_context(viewport={"width": 1440, "height": 900})
+    pt = ctx_t.new_page()
+    pt.goto(URL, wait_until="domcontentloaded")
+    pt.wait_for_selector(".react-flow__node", timeout=120000)
+    pt.wait_for_timeout(800)
+    pt.locator(".code-editor .cm-content").click()
+    pt.keyboard.type("// caret")
+    pt.keyboard.down("Shift")
+    pt.keyboard.press("ArrowLeft")
+    pt.keyboard.press("ArrowLeft")
+    pt.keyboard.up("Shift")
+    pt.wait_for_timeout(250)
+    th_caret = pt.evaluate(CARET_JS, ".code-editor")
+    check("T1 Learning Theater caret is a bright 2px blue-white bar", th_caret["cursor"] == ["rgb(248, 250, 252)", "2px"], th_caret)
+    check("T2 Learning Theater selection and active line are clearly visible", th_caret["sel"] == "rgba(56, 189, 248, 0.32)" and th_caret["active"] == "rgba(56, 189, 248, 0.08)", th_caret)
+    pt.goto(URL + "#/studio", wait_until="domcontentloaded")
+    pt.wait_for_selector(".studio .cm-content", timeout=180000)
+    pt.wait_for_timeout(1200)
+    pt.locator(".editor-host .cm-content").click()
+    pt.keyboard.press("Control+End")
+    pt.keyboard.type(" ")
+    pt.keyboard.down("Shift")
+    pt.keyboard.press("ArrowLeft")
+    pt.keyboard.press("ArrowLeft")
+    pt.keyboard.up("Shift")
+    pt.wait_for_timeout(250)
+    st_caret = pt.evaluate(CARET_JS, ".editor-host")
+    check("T3 Web Studio caret is a bright 2px blue-white bar", st_caret["cursor"] == ["rgb(248, 250, 252)", "2px"], st_caret)
+    check("T4 Web Studio selection and active line are clearly visible", st_caret["sel"] == "rgba(56, 189, 248, 0.32)" and st_caret["active"] == "rgba(56, 189, 248, 0.08)", st_caret)
+    ctx_t.close()
 
     browser.close()
 

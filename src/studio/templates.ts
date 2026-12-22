@@ -434,12 +434,7 @@ $remoteRows = $remote->query('SELECT * FROM users ORDER BY id DESC')->fetch_all(
 
 const blankIndex = `<?php
 $title = 'Hello from PHP';
-$features = [
-    'Zero-install PHP 8.3 runtime (WebAssembly)',
-    'Virtual MySQLi databases that persist in your browser',
-    'Live preview, request log and SQL log',
-];
-$now = date('Y-m-d H:i');
+$message = 'Edit index.php and style.css, then press Ctrl/⌘+S to refresh the preview.';
 ?>
 <!doctype html>
 <html lang="en">
@@ -452,13 +447,7 @@ $now = date('Y-m-d H:i');
 <body>
   <main class="card">
     <h1><?= htmlspecialchars($title) ?></h1>
-    <p>Edit <code>index.php</code> or <code>style.css</code>, then press <kbd>Ctrl/⌘+S</kbd> to refresh the preview.</p>
-    <ul>
-      <?php foreach ($features as $feature): ?>
-        <li><?= htmlspecialchars($feature) ?></li>
-      <?php endforeach; ?>
-    </ul>
-    <p class="stamp">Server time: <?= htmlspecialchars($now) ?></p>
+    <p><?= htmlspecialchars($message) ?></p>
   </main>
 </body>
 </html>
@@ -466,15 +455,12 @@ $now = date('Y-m-d H:i');
 
 const blankCss = `* { box-sizing: border-box; }
 body {
-  margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
-  background: linear-gradient(160deg, #0f172a, #1e293b); color: #e2e8f0;
-  font-family: 'Segoe UI', system-ui, sans-serif; line-height: 1.6;
+  margin: 0; padding: 32px 18px; background: #f8fafc; color: #0f172a;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; line-height: 1.6;
 }
-.card { max-width: 520px; background: rgba(15, 23, 42, 0.72); border: 1px solid #334155; border-radius: 20px; padding: 30px 28px; }
-h1 { margin: 0 0 10px; font-size: 28px; letter-spacing: -0.03em; }
-code, kbd { background: #334155; padding: 1px 7px; border-radius: 6px; font-size: 0.9em; }
-ul { padding-left: 20px; color: #cbd5e1; }
-.stamp { margin-top: 18px; font-size: 13px; color: #7dd3fc; font-family: Consolas, monospace; }
+.card { max-width: 560px; margin: 0 auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 24px; }
+h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: -0.02em; }
+p { margin: 0; color: #475569; }
 `;
 
 export const templates: StudioTemplate[] = [
@@ -523,11 +509,11 @@ export const templates: StudioTemplate[] = [
   },
   {
     id: 'blank',
-    name: { en: 'Blank PHP + CSS App', zhHans: '空白 PHP + CSS 应用', zhHant: '空白 PHP + CSS 應用' },
+    name: { en: 'Blank PHP + HTML + CSS', zhHans: '空白 PHP + HTML + CSS', zhHant: '空白 PHP + HTML + CSS' },
     description: {
-      en: 'A tiny starter with a loop, a date and a stylesheet — build anything from here.',
-      zhHans: '带循环、日期和样式表的最小起点——从这里开始搭任何东西。',
-      zhHant: '帶迴圈、日期和樣式表的最小起點——從這裡開始建任何東西。',
+      en: 'A minimal index.php and style.css — a clean slate for a brand-new project.',
+      zhHans: '最精简的 index.php 与 style.css——全新项目的干净起点。',
+      zhHant: '最精簡的 index.php 與 style.css——全新專案的乾淨起點。',
     },
     files: { '/index.php': blankIndex, '/style.css': blankCss },
     order: ['/index.php', '/style.css'],

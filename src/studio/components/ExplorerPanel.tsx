@@ -57,7 +57,7 @@ export default function ExplorerPanel() {
   const createFolder = useStudioStore((s) => s.createFolder);
   const renameFile = useStudioStore((s) => s.renameFile);
   const deleteFile = useStudioStore((s) => s.deleteFile);
-  const loadTemplate = useStudioStore((s) => s.loadTemplate);
+  const openNewProjectDialog = useStudioStore((s) => s.openNewProjectDialog);
 
   const [creating, setCreating] = useState<'file' | 'folder' | null>(null);
   const [newName, setNewName] = useState('');
@@ -260,13 +260,12 @@ export default function ExplorerPanel() {
                 <span className="starter-name">{biText(language, t.name)}</span>
                 <span className="starter-desc">{biText(language, t.description)}</span>
               </div>
-              {current ? (
-                <span className="starter-badge">{st(language, 'currentBadge')}</span>
-              ) : (
-                <button type="button" className="starter-btn" data-act="load-template" onClick={() => void loadTemplate(t.id)}>
+              <div className="starter-side">
+                {current ? <span className="starter-badge">{st(language, 'currentBadge')}</span> : null}
+                <button type="button" className="starter-btn" data-act="clone-template" onClick={() => openNewProjectDialog(t.id)}>
                   {st(language, 'loadStarter')}
                 </button>
-              )}
+              </div>
             </div>
           );
         })}

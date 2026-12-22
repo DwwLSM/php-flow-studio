@@ -153,16 +153,18 @@ const editorTheme = EditorView.theme(
       lineHeight: '1.72',
       overflow: 'auto',
     },
-    '.cm-content': { padding: '14px 0 26px', caretColor: '#ffd166' },
+    '.cm-content': { padding: '14px 0 26px', caretColor: '#F8FAFC' },
     '.cm-gutters': { backgroundColor: 'transparent', color: '#4b5b78', border: 'none', paddingLeft: '8px', fontSize: '11px' },
     '.cm-lineNumbers .cm-gutterElement': { padding: '0 10px 0 6px', minWidth: '32px' },
-    '.cm-activeLine': { backgroundColor: 'rgba(148, 163, 184, 0.05)' },
-    '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#c7d2fe' },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#ffd166', borderLeftWidth: '2px' },
+    '.cm-activeLine': { backgroundColor: 'rgba(56, 189, 248, 0.08)' },
+    '.cm-activeLineGutter': { backgroundColor: 'rgba(56, 189, 248, 0.09)', color: '#c7d2fe' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#F8FAFC', borderLeftWidth: '2px', marginLeft: '-1px' },
     '&.cm-focused': { outline: 'none' },
-    '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': {
-      backgroundColor: 'rgba(56, 189, 248, 0.22)',
+    // The child selector is needed to beat CodeMirror's base &dark selection rule.
+    '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+      backgroundColor: 'rgba(56, 189, 248, 0.32)',
     },
+    '.cm-content ::selection': { backgroundColor: 'rgba(56, 189, 248, 0.32)' },
     '.cm-line': { padding: '0 18px 0 6px' },
     '.cm-matchingBracket': { backgroundColor: 'rgba(167, 139, 250, 0.18)', outline: 'none' },
     '.cm-pills': {

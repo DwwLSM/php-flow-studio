@@ -3,6 +3,7 @@ import { LANGS, tr } from '../../i18n';
 import { st } from '../studioI18n';
 import { useStudioStore } from '../studioStore';
 import SettingsMenu from '../../components/SettingsMenu';
+import ProjectSwitcher from './ProjectSwitcher';
 import { IconLogo, IconSave } from '../../components/Icons';
 
 export default function StudioTopBar() {
@@ -13,6 +14,7 @@ export default function StudioTopBar() {
   const reload = useStudioStore((s) => s.reload);
   const markSaved = useStudioStore((s) => s.markSaved);
   const showToast = useStudioStore((s) => s.showToast);
+  const openNewProjectDialog = useStudioStore((s) => s.openNewProjectDialog);
   const anyDirty = Object.values(dirty).some(Boolean);
 
   const saveAndRun = async () => {
@@ -31,6 +33,17 @@ export default function StudioTopBar() {
         <span className="studio-brand-sep">/</span>
         <span className="studio-brand-mode">{st(language, 'studioTitle')}</span>
       </div>
+      <ProjectSwitcher />
+      <button
+        type="button"
+        className="studio-newproj"
+        data-act="new-project"
+        aria-label={st(language, 'newProject')}
+        onClick={() => openNewProjectDialog()}
+      >
+        <span className="np-full">{st(language, 'newProject')}</span>
+        <span className="np-short">{st(language, 'newProjectShort')}</span>
+      </button>
       <span className="studio-topbar-sub">{st(language, 'studioSub')}</span>
       <div className="studio-topbar-actions">
         <button
@@ -41,7 +54,7 @@ export default function StudioTopBar() {
           disabled={navBusy}
         >
           <IconSave size={14} />
-          <span>{st(language, 'saveRun')}</span>
+          <span className="save-label">{st(language, 'saveRun')}</span>
         </button>
         <div className="lang-switch" role="group" aria-label={tr(language, 'langAria')}>
           {LANGS.map((opt) => (

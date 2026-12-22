@@ -208,6 +208,32 @@ const STR = {
   copied: { en: 'Studio link copied', zhHans: '已复制 Studio 链接', zhHant: '已複製 Studio 連結' },
   fontSizeLabel: { en: 'Editor font size', zhHans: '编辑器字号', zhHant: '編輯器字號' },
   studioLoading: { en: 'Opening Web Studio…', zhHans: '正在打开 Web Studio…', zhHant: '正在開啟 Web Studio…' },
+
+  bootFailStaleTitle: { en: 'A new version is available', zhHans: '已有新版本', zhHant: '已有新版本' },
+  bootFailStaleBody: {
+    en: 'PHP Flow Studio was just updated. Your browser still has part of the old cached files, so the page could not finish loading. Reload to get the new version.',
+    zhHans: 'PHP Flow Studio 刚刚更新。浏览器里还缓存着部分旧文件，所以页面没能完成加载。重新载入即可获取新版本。',
+    zhHant: 'PHP Flow Studio 剛剛更新。瀏覽器裡還快取著部分舊檔案，所以頁面沒能完成載入。重新載入即可取得新版本。',
+  },
+  bootFailChunkTitle: { en: 'PHP Flow Studio could not start', zhHans: 'PHP Flow Studio 无法启动', zhHant: 'PHP Flow Studio 無法啟動' },
+  bootFailChunkBody: {
+    en: 'Part of the app could not be downloaded. Check your connection, then reload the page.',
+    zhHans: '应用的一部分没能下载成功。请检查网络连接，然后重新载入页面。',
+    zhHant: '應用程式的一部分沒能下載成功。請檢查網路連線，然後重新載入頁面。',
+  },
+  bootFailEngineTitle: { en: 'PHP Flow Studio could not start', zhHans: 'PHP Flow Studio 无法启动', zhHant: 'PHP Flow Studio 無法啟動' },
+  bootFailEngineBody: {
+    en: 'The WebAssembly engine failed to load. Reload the page — and if you opened this file directly, serve it over HTTP instead of double-clicking it.',
+    zhHans: 'WebAssembly 引擎加载失败。请重新载入页面；如果是直接打开文件，请通过 HTTP 访问，而不是双击打开。',
+    zhHant: 'WebAssembly 引擎載入失敗。請重新載入頁面；如果是直接開啟檔案，請透過 HTTP 存取，而不是雙擊開啟。',
+  },
+  studioLoadFailTitle: { en: 'Web Studio could not load', zhHans: 'Web Studio 无法载入', zhHant: 'Web Studio 無法載入' },
+  studioLoadFailBody: {
+    en: 'The Studio bundle could not be downloaded. Check your connection, then reload the page.',
+    zhHans: 'Studio 代码包没能下载成功。请检查网络连接，然后重新载入页面。',
+    zhHant: 'Studio 程式碼包沒能下載成功。請檢查網路連線，然後重新載入頁面。',
+  },
+  reloadPage: { en: 'Reload page', zhHans: '重新载入页面', zhHant: '重新載入頁面' },
 } satisfies Record<string, Bi>;
 
 export type StrKey = keyof typeof STR;

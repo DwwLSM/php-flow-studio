@@ -12,6 +12,7 @@ import PreviewPane from './components/PreviewPane';
 import BottomPanel from './components/BottomPanel';
 import StatusBar from './components/StatusBar';
 import Sash from './components/Sash';
+import NewProjectDialog from './components/NewProjectDialog';
 
 function StudioBootScreen() {
   const language = useAppStore((s) => s.language);
@@ -57,9 +58,11 @@ export default function StudioApp() {
   const nudgePanelHeight = useStudioStore((s) => s.nudgePanelHeight);
   const toast = useStudioStore((s) => s.toast);
   const clearToast = useStudioStore((s) => s.clearToast);
+  const newProjectOpen = useStudioStore((s) => s.newProject !== null);
 
   useEffect(() => {
-    void init();
+    if (useStudioStore.getState().ready) void useStudioStore.getState().reload();
+    else void init();
   }, [init]);
 
   useEffect(() => {
@@ -102,6 +105,7 @@ export default function StudioApp() {
         </div>
       </div>
       <StatusBar />
+      {newProjectOpen ? <NewProjectDialog /> : null}
       {toast ? (
         <div className={'studio-toast toast--' + toast.tone} role="status">
           {toast.text}
