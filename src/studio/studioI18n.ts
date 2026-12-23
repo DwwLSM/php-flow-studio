@@ -34,7 +34,6 @@ const S = {
     zhHans: '还没有文件——新建一个，或加载示例项目。',
     zhHant: '還沒有檔案——新增一個，或載入範例專案。',
   },
-  startersTitle: { en: 'STARTER EXAMPLES', zhHans: '示例模板', zhHant: '範例範本' },
   loadStarter: { en: 'Clone', zhHans: '克隆', zhHant: '複製' },
   starterConfirm: {
     en: 'Replace the current project with this starter?',

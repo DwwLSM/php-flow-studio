@@ -1,8 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useAppStore } from '../../state/store';
-import { biText, st } from '../studioI18n';
+import { st } from '../studioI18n';
 import { useStudioStore } from '../studioStore';
-import { templates } from '../templates';
 import { IconChevronDown, IconChevronRight, IconFiles, IconFolder, IconPlus, IconTrash } from '../../components/Icons';
 
 interface TreeDir {
@@ -51,13 +50,11 @@ export default function ExplorerPanel() {
   const fileOrder = useStudioStore((s) => s.fileOrder);
   const activeTab = useStudioStore((s) => s.activeTab);
   const dirty = useStudioStore((s) => s.dirty);
-  const templateId = useStudioStore((s) => s.templateId);
   const openFile = useStudioStore((s) => s.openFile);
   const createFile = useStudioStore((s) => s.createFile);
   const createFolder = useStudioStore((s) => s.createFolder);
   const renameFile = useStudioStore((s) => s.renameFile);
   const deleteFile = useStudioStore((s) => s.deleteFile);
-  const openNewProjectDialog = useStudioStore((s) => s.openNewProjectDialog);
 
   const [creating, setCreating] = useState<'file' | 'folder' | null>(null);
   const [newName, setNewName] = useState('');
@@ -247,28 +244,6 @@ export default function ExplorerPanel() {
         ) : (
           renderDir(tree, 0)
         )}
-      </div>
-
-      <div className="side-sep" />
-      <div className="side-section-title">{st(language, 'startersTitle')}</div>
-      <div className="starters">
-        {templates.map((t) => {
-          const current = templateId === t.id;
-          return (
-            <div className={'starter' + (current ? ' is-current' : '')} key={t.id} data-template={t.id}>
-              <div className="starter-copy">
-                <span className="starter-name">{biText(language, t.name)}</span>
-                <span className="starter-desc">{biText(language, t.description)}</span>
-              </div>
-              <div className="starter-side">
-                {current ? <span className="starter-badge">{st(language, 'currentBadge')}</span> : null}
-                <button type="button" className="starter-btn" data-act="clone-template" onClick={() => openNewProjectDialog(t.id)}>
-                  {st(language, 'loadStarter')}
-                </button>
-              </div>
-            </div>
-          );
-        })}
       </div>
     </div>
   );
