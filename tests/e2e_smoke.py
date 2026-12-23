@@ -1277,6 +1277,75 @@ with sync_playwright() as p:
     check("T4 Web Studio selection and active line are clearly visible", st_caret["sel"] == "rgba(56, 189, 248, 0.32)" and st_caret["active"] == "rgba(56, 189, 248, 0.08)", st_caret)
     ctx_t.close()
 
+    # ---------- U. Templates panel: pinned Export section + scrollable starter list ----------
+    TPL_METRICS = """() => {
+      const q = (s) => document.querySelector(s);
+      const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return { top: +b.top.toFixed(1), bottom: +b.bottom.toFixed(1), left: +b.left.toFixed(1), right: +b.right.toFixed(1), height: +b.height.toFixed(1) }; };
+      const panel = q('.templates-panel'); const list = q('.tpl-list'); const exp = q('.tpl-export'); const sb = q('.studio-sidebar');
+      const ls = getComputedStyle(list); const ps = getComputedStyle(panel);
+      return {
+        vh: innerHeight, panel: r(panel), exp: r(exp), sb: r(sb), list: r(list),
+        panelScrollTop: Math.round(panel.scrollTop), panelOverflow: panel.scrollHeight - panel.clientHeight, panelOverflowY: ps.overflowY,
+        listOverflow: list.scrollHeight - list.clientHeight, listScrollTop: Math.round(list.scrollTop), listOverflowY: ls.overflowY, listMinHeight: ls.minHeight,
+        hintDisplay: getComputedStyle(q('.tpl-export .export-hint')).display,
+        btns: [...document.querySelectorAll('.tpl-export .export-btn')].map((b) => ({ act: b.getAttribute('data-act'), ...r(b), visible: b.getClientRects().length > 0 && getComputedStyle(b).visibility !== 'hidden' })),
+        cards: [...document.querySelectorAll('.tpl-card')].map(r),
+      };
+    }"""
+    ctx_u = browser.new_context(viewport={"width": 1440, "height": 900})
+    pu = ctx_u.new_page()
+    u_errs = []
+    pu.on("console", lambda m: u_errs.append(m.text) if m.type == "error" else None)
+    pu.on("pageerror", lambda e: u_errs.append("PAGEERR:" + str(e)))
+    pu.goto(URL + "#/studio", wait_until="domcontentloaded")
+    pu.wait_for_selector(".studio .cm-content", timeout=180000)
+    pu.wait_for_timeout(900)
+    pu.locator('[data-rail="templates"]').click()
+    pu.wait_for_timeout(380)
+    u900 = pu.evaluate(TPL_METRICS)
+    u900_btns_ok = len(u900["btns"]) == 3 and all(b["visible"] and b["bottom"] <= u900["sb"]["bottom"] - 2 for b in u900["btns"])
+    check("U1 Export section is pinned to the sidebar bottom with all three buttons visible", len(u900["btns"]) == 3 and abs(u900["exp"]["bottom"] - u900["sb"]["bottom"]) <= 1.5 and u900["exp"]["top"] >= u900["list"]["bottom"] - 1 and u900_btns_ok and u900["panelOverflow"] <= 1 and u900["panelOverflowY"] == "hidden" and u900["listOverflowY"] == "auto" and u900["listMinHeight"] == "0px", [u900["exp"], u900["sb"], u900["panelOverflow"], u900["listOverflowY"], u900["listMinHeight"]])
+    exp_top_before = u900["exp"]["top"]
+    pu.evaluate("() => { const l = document.querySelector('.tpl-list'); l.scrollTop = l.scrollHeight; }")
+    pu.wait_for_timeout(260)
+    u900b = pu.evaluate(TPL_METRICS)
+    last_card = u900b["cards"][-1]
+    check("U2 only the starter list scrolls; the Export footer stays pinned", u900b["listOverflow"] > 20 and u900b["listScrollTop"] > 20 and abs(u900b["exp"]["top"] - exp_top_before) <= 0.6 and u900b["panelScrollTop"] == 0 and last_card["bottom"] <= u900b["list"]["bottom"] + 1.5 and last_card["top"] >= u900b["list"]["top"] - 1.5, [u900b["listScrollTop"], u900b["listOverflow"], exp_top_before, u900b["exp"]["top"], last_card, u900b["list"]])
+
+    pu.set_viewport_size({"width": 1440, "height": 520})
+    pu.wait_for_timeout(450)
+    pu.evaluate("() => { const l = document.querySelector('.tpl-list'); l.scrollTop = 0; }")
+    pu.wait_for_timeout(150)
+    u520 = pu.evaluate(TPL_METRICS)
+    check("U3 at 520px height the panel stays fixed, hints collapse and buttons remain pinned", u520["panelOverflow"] <= 1 and u520["listOverflow"] > 80 and u520["list"]["height"] >= 120 and u520["hintDisplay"] == "none" and abs(u520["exp"]["bottom"] - u520["sb"]["bottom"]) <= 1.5 and all(b["visible"] and b["bottom"] <= u520["sb"]["bottom"] - 2 for b in u520["btns"]), [u520["panelOverflow"], u520["listOverflow"], u520["list"], u520["hintDisplay"], u520["btns"]])
+    exp_top_520 = u520["exp"]["top"]
+    pu.evaluate("() => { const l = document.querySelector('.tpl-list'); l.scrollTop = l.scrollHeight; }")
+    pu.wait_for_timeout(220)
+    u520b = pu.evaluate(TPL_METRICS)
+    check("U4 scrolling the list at 520px leaves the Export footer and panel still", u520b["listScrollTop"] > 20 and abs(u520b["exp"]["top"] - exp_top_520) <= 0.6 and u520b["panelScrollTop"] == 0 and u520b["cards"][-1]["bottom"] <= u520b["list"]["bottom"] + 1.5, [u520b["listScrollTop"], exp_top_520, u520b["exp"]["top"], u520b["panelScrollTop"], u520b["cards"][-1], u520b["list"]])
+
+    pu.set_viewport_size({"width": 1280, "height": 380})
+    pu.wait_for_timeout(450)
+    pu.evaluate("() => { const l = document.querySelector('.tpl-list'); l.scrollTop = 0; }")
+    pu.wait_for_timeout(150)
+    u380 = pu.evaluate(TPL_METRICS)
+    inside_380 = all(b["visible"] and b["top"] >= u380["sb"]["top"] and b["bottom"] <= u380["sb"]["bottom"] - 2 for b in u380["btns"])
+    check("U5 at 380px height the three Export buttons stay fully inside the sidebar", u380["panelOverflow"] <= 1 and inside_380 and u380["list"]["height"] >= 60 and u380["listOverflow"] > 100 and abs(u380["exp"]["bottom"] - u380["sb"]["bottom"]) <= 1.5, [u380["panelOverflow"], u380["list"], u380["btns"], u380["sb"]])
+    with pu.expect_download(timeout=15000) as dl_u:
+        pu.locator('[data-act="export-schema"]').click()
+    check("U6 the pinned Export button is clickable at 380px height", dl_u.value.suggested_filename == "schema.sql", dl_u.value.suggested_filename)
+
+    pu.set_viewport_size({"width": 1280, "height": 290})
+    pu.wait_for_timeout(450)
+    u290 = pu.evaluate(TPL_METRICS)
+    pu.evaluate("() => { const p = document.querySelector('.templates-panel'); p.scrollTop = p.scrollHeight; }")
+    pu.wait_for_timeout(240)
+    u290b = pu.evaluate(TPL_METRICS)
+    btns_290 = all(b["visible"] and b["top"] >= u290b["sb"]["top"] and b["bottom"] <= u290b["sb"]["bottom"] - 1 for b in u290b["btns"])
+    check("U7 ultra-short fallback: whole panel scrolls and Export buttons stay reachable, not clipped", u290["panelOverflow"] > 50 and u290["panelOverflowY"] == "auto" and u290b["panelScrollTop"] > 0 and btns_290, [u290["panelOverflow"], u290["panelOverflowY"], u290b["panelScrollTop"], u290b["btns"], u290b["sb"]])
+    check("U8 Templates panel interactions stay error-free", len(u_errs) == 0, u_errs[:4])
+    ctx_u.close()
+
     browser.close()
 
 failed = [r for r in results if not r[1]]

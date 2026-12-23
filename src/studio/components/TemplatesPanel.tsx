@@ -15,12 +15,12 @@ export default function TemplatesPanel() {
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <div className="panel-scroll templates-panel">
-      <div className="side-head">
+    <div className="templates-panel">
+      <div className="side-head templates-head">
         <span className="side-title">{st(language, 'starterExamples')}</span>
       </div>
 
-      <div className="tpl-list">
+      <div className="tpl-list" data-scroll="templates" aria-label={st(language, 'starterExamples')}>
         {templates.map((t) => {
           const current = templateId === t.id;
           return (
@@ -52,38 +52,39 @@ export default function TemplatesPanel() {
         })}
       </div>
 
-      <div className="side-sep" />
-      <div className="side-section-title">{st(language, 'tplExportTitle')}</div>
-      <p className="export-hint">{st(language, 'tplExportHint')}</p>
-      <div className="export-actions">
-        <button type="button" className="export-btn export-btn--primary" data-act="export-zip" onClick={() => void exportZip()}>
-          <IconDownload size={14} />
-          <span>{st(language, 'tplExportZip')}</span>
-        </button>
-        <button type="button" className="export-btn" data-act="export-schema" onClick={() => void exportSchema()}>
-          <IconFiles size={14} />
-          <span>{st(language, 'dbExportSchema')}</span>
-        </button>
-        <button type="button" className="export-btn" data-act="import-zip" onClick={() => fileRef.current?.click()}>
-          <IconUpload size={14} />
-          <span>{st(language, 'tplImportZip')}</span>
-        </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".zip,application/zip"
-          className="import-file-input"
-          data-act="import-zip-input"
-          aria-label={st(language, 'tplImportZip')}
-          onChange={(e) => {
-            const input = e.currentTarget;
-            const file = input.files && input.files[0];
-            input.value = '';
-            if (file) void importProjectZip(file);
-          }}
-        />
+      <div className="tpl-export" data-section="export-project">
+        <div className="side-section-title">{st(language, 'tplExportTitle')}</div>
+        <p className="export-hint">{st(language, 'tplExportHint')}</p>
+        <div className="export-actions">
+          <button type="button" className="export-btn export-btn--primary" data-act="export-zip" onClick={() => void exportZip()}>
+            <IconDownload size={14} />
+            <span>{st(language, 'tplExportZip')}</span>
+          </button>
+          <button type="button" className="export-btn" data-act="export-schema" onClick={() => void exportSchema()}>
+            <IconFiles size={14} />
+            <span>{st(language, 'dbExportSchema')}</span>
+          </button>
+          <button type="button" className="export-btn" data-act="import-zip" onClick={() => fileRef.current?.click()}>
+            <IconUpload size={14} />
+            <span>{st(language, 'tplImportZip')}</span>
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".zip,application/zip"
+            className="import-file-input"
+            data-act="import-zip-input"
+            aria-label={st(language, 'tplImportZip')}
+            onChange={(e) => {
+              const input = e.currentTarget;
+              const file = input.files && input.files[0];
+              input.value = '';
+              if (file) void importProjectZip(file);
+            }}
+          />
+        </div>
+        <p className="export-hint import-hint">{st(language, 'tplImportHint')}</p>
       </div>
-      <p className="export-hint import-hint">{st(language, 'tplImportHint')}</p>
     </div>
   );
 }

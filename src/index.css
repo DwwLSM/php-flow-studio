@@ -1423,3 +1423,42 @@ button:focus-visible, input:focus-visible, [role='switch']:focus-visible { outli
   .np-options { grid-template-columns: 1fr; }
 }
 
+
+/* ============================================================
+   v4 — Templates panel: pinned Export section + scrollable starter list
+   ============================================================ */
+.templates-panel {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px;
+  overflow: hidden; padding: 10px 10px 0;
+}
+.templates-panel > .templates-head { flex: 0 0 auto; padding: 2px 2px 4px; }
+.templates-panel .tpl-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 6px; padding: 0 2px 10px 0;
+  scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, 0.28) transparent; overscroll-behavior: contain;
+}
+.templates-panel .tpl-list > * { flex: 0 0 auto; }
+.templates-panel .tpl-export {
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 0 12px; border-top: 1px solid var(--line); background: transparent;
+}
+.tpl-export .side-section-title { padding: 0 2px 2px; }
+.tpl-export .export-hint { margin: 0 2px; }
+.tpl-export .import-hint { margin-top: 0; }
+.tpl-export .export-actions { gap: 6px; }
+
+/* Short viewports: hide the explanatory copy so the three buttons and as much
+   of the starter list as possible stay visible without scrolling the panel. */
+@media (max-height: 560px) {
+  .tpl-export { gap: 5px; padding: 6px 0 8px; }
+  .tpl-export .export-hint { display: none; }
+  .tpl-export .export-actions { gap: 4px; }
+  .tpl-export .export-btn { height: 28px; }
+}
+/* Extremely short viewports: the pinned footer alone would not fit, so fall
+   back to scrolling the whole panel — the buttons stay reachable, never clipped. */
+@media (max-height: 300px) {
+  .templates-panel { overflow-y: auto; padding-bottom: 0; }
+  .templates-panel .tpl-list { flex: 0 0 auto; overflow: visible; padding-bottom: 8px; }
+  .templates-panel .tpl-export { padding-bottom: 10px; }
+}
